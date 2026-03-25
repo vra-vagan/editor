@@ -3,9 +3,9 @@ const svgEdit = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><pa
 function ceBindRelatives(fields, send, ajaxUrl, nonce) {
     const relativeProtos = new Map();
 
-    const updateWrapperState = (wrapper, hasItems) => {
-        if (!wrapper) return;
-        wrapper.classList.toggle("has-items", hasItems);
+    const updateWrapperState = (container, hasItems) => {
+        const wrapper = container._ceWrapper;
+        if (wrapper) wrapper.classList.toggle("has-items", hasItems);
     };
 
     const stripEditorAttrs = (node) => {
@@ -49,7 +49,7 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
         });
     };
 
-    const fetchAndApply = (ids, container) => {
+    const fetchAndApply = (ids, contentTarget, tabsZone = null) => {
         if (!ids?.length || !ajaxUrl || !nonce) return;
         const params = new URLSearchParams({ action: "ce_get_relative_data", nonce });
         ids.forEach((id) => params.append("ids[]", id));
@@ -58,7 +58,9 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
             .then((res) => {
                 if (!res.success) return;
                 const dataMap = res.data;
-                [...container.children]
+
+                // Применяем данные к контенту
+                [...contentTarget.children]
                     .filter((c) => c.dataset.ceRelId)
                     .forEach((node) => {
                         const postId = node.dataset.ceRelId;
@@ -67,30 +69,88 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
                         node.querySelectorAll("ce-repeater").forEach((rep) => ceUpdateIndexes(rep));
                         stripEditorAttrs(node);
                     });
+
+                // Подставляем названия в табы
+                if (tabsZone) {
+                    [...tabsZone.children]
+                        .filter((c) => c.dataset.ceRelId)
+                        .forEach((tab) => {
+                            const postId = tab.dataset.ceRelId;
+                            const data = dataMap[postId];
+                            if (data?._title) {
+                                tab.textContent = data._title;
+                            }
+                        });
+                }
+
                 send("resize", { height: document.documentElement.scrollHeight });
             });
     };
 
     const renderRelative = (container, ids) => {
         const relId = container.getAttribute("id") || "";
-        const proto = relativeProtos.get(relId);
         const wrapper = container._ceWrapper;
 
-        [...container.children].filter((c) => c.tagName.toLowerCase() !== "ce-relative-template").forEach((c) => c.remove());
+        const tabsZone = container.querySelector("ce-relative-tabs");
+        const containerZone = container.querySelector("ce-relative-container");
 
-        if (!ids?.length || !proto) {
-            updateWrapperState(wrapper, false);
+        // Очищаем контент (tabsZone очищаем отдельно, темплейты оставляем)
+        if (tabsZone) {
+            [...tabsZone.children]
+                .filter((c) => c.tagName.toLowerCase() !== "ce-relative-template")
+                .forEach((c) => c.remove());
+        }
+        const contentTarget = containerZone ?? container;
+        [...contentTarget.children]
+            .filter((c) => ![
+                "ce-relative-template",
+                "ce-relative-tabs",
+                "ce-relative-container"
+            ].includes(c.tagName.toLowerCase()) && !c.classList.contains("ce-relative-edit-overlay"))
+            .forEach((c) => c.remove());
+
+        const contentProto = relativeProtos.get(relId);
+        const tabsProto = tabsZone
+            ? ([...tabsZone.querySelector("ce-relative-template")?.children || []])[0]?.cloneNode(true) || null
+            : null;
+
+        if (!ids?.length || !contentProto) {
+            updateWrapperState(container, false);
             return;
         }
 
         ids.forEach((id) => {
-            const node = proto.cloneNode(true);
+            // Рендерим контент
+            const node = contentProto.cloneNode(true);
             node.dataset.ceRelId = id;
-            container.appendChild(node);
+            contentTarget.appendChild(node);
+
+            // Рендерим таб если есть зона табов
+            if (tabsZone && tabsProto) {
+                const tab = tabsProto.cloneNode(true);
+                tab.dataset.ceRelId = id;
+                tabsZone.appendChild(tab);
+            }
         });
 
-        updateWrapperState(wrapper, true);
-        fetchAndApply(ids, container);
+        updateWrapperState(container, true);
+
+        // Применяем active class по data-ce-active-index / data-ce-active-class
+        const applyActiveClass = (zone, nodes) => {
+            if (!zone) return;
+            const idx = parseInt(zone.getAttribute("data-ce-active-index") ?? "");
+            const cls = zone.getAttribute("data-ce-active-class");
+            if (isNaN(idx) || !cls) return;
+            const target = nodes[idx];
+            if (target) target.classList.add(cls);
+        };
+
+        const tabNodes = tabsZone ? [...tabsZone.children].filter((c) => c.dataset.ceRelId) : [];
+        const contentNodes = [...contentTarget.children].filter((c) => c.dataset.ceRelId);
+        applyActiveClass(tabsZone, tabNodes);
+        applyActiveClass(containerZone, contentNodes);
+
+        fetchAndApply(ids, contentTarget, tabsZone);
     };
 
     document.querySelectorAll("ce-relative").forEach((container) => {
@@ -99,7 +159,10 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
         const relKey = "relative_" + relId;
         const currentIds = fields[relKey]?.ids || [];
 
-        const tmplEl = container.querySelector("ce-relative-template");
+        // Прототип контента — ищем внутри ce-relative-container если есть, иначе прямо в ce-relative
+        const containerZoneEl = container.querySelector("ce-relative-container");
+        const tmplScope = containerZoneEl ?? container;
+        const tmplEl = tmplScope.querySelector(":scope > ce-relative-template");
         if (tmplEl) {
             const protoChild = [...tmplEl.children][0] || null;
             if (protoChild) relativeProtos.set(relId, protoChild.cloneNode(true));
@@ -108,37 +171,26 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
         const wrapper = container.parentElement;
         container._ceWrapper = wrapper;
 
-        if (wrapper && getComputedStyle(wrapper).position === "static") {
-            wrapper.style.position = "relative";
+        // Ближайший родитель ce-relative-container, пропуская ce-repeater
+        const relativeContainer = container.querySelector("ce-relative-container");
+        let positionAnchor = relativeContainer?.parentElement;
+        while (positionAnchor && ["ce-repeater", "ce-relative"].includes(positionAnchor.tagName.toLowerCase())) {
+            positionAnchor = positionAnchor.parentElement;
         }
+        if (positionAnchor) positionAnchor.style.position = "relative";
 
+        // Overlay вставляем рядом с ce-relative-container внутри ce-relative
+        const containerZoneEl2 = container.querySelector("ce-relative-container");
         const overlay = document.createElement("div");
         overlay.className = "ce-relative-edit-overlay";
-
         const btn = document.createElement("button");
         btn.className = "ce-relative-edit-btn";
         btn.innerHTML = svgEdit + " Выбрать";
         overlay.appendChild(btn);
+        containerZoneEl2?.insertAdjacentElement("afterend", overlay);
 
-        if (wrapper) {
-            wrapper.appendChild(overlay);
-        }
-
-        if (wrapper) {
-            wrapper.addEventListener("mouseenter", () => {
-                if (!container._ceHasItems) return;
-                overlay.style.display = "flex";
-            });
-            wrapper.addEventListener("mouseleave", (e) => {
-                if (!overlay.contains(e.relatedTarget)) overlay.style.display = "none";
-            });
-        }
-        overlay.addEventListener("mouseleave", (e) => {
-            if (!wrapper?.contains(e.relatedTarget)) overlay.style.display = "none";
-        });
         btn.addEventListener("click", (e) => {
             e.stopPropagation();
-            overlay.style.display = "none";
             send("open-relative-modal", { relativeId: relId, postType, currentIds: fields[relKey]?.ids || [] });
         });
 

@@ -78,6 +78,8 @@ class CE_Frontend
         $html = preg_replace('#<ce-relative-template>.*?</ce-relative-template>#s', '', $html);
         $html = preg_replace('#</?ce-repeater[^>]*>#', '', $html);
         $html = preg_replace('#</?ce-relative[^>]*>#', '', $html);
+        $html = preg_replace('#</?ce-relative-tabs[^>]*>#', '', $html);
+        $html = preg_replace('#</?ce-relative-container[^>]*>#', '', $html);
         $html = preg_replace('#<ce-form[^>]*>.*?</ce-form>#s', '', $html);
         return $html;
     }

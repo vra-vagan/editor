@@ -72,28 +72,30 @@ function ceBindFieldHover() {
         if (focusedField) positionEl(fieldFocus, focusedField);
     });
 
+    const isRelativeField = (el) => el.closest("ce-relative-container") || el.closest("ce-relative-tabs");
+
     document.querySelectorAll("[data-ce-field]").forEach((el) => {
-        if (el.closest("ce-relative")) return;
+        if (isRelativeField(el)) return;
         resizeObs.observe(el);
     });
 
     document.addEventListener("mouseover", (e) => {
         const el = e.target.closest("[data-ce-field]");
-        if (!el || el.closest("ce-relative")) return;
+        if (!el || isRelativeField(el)) return;
         hoveredField = el;
         positionEl(fieldHover, el);
     });
 
     document.addEventListener("mouseout", (e) => {
         const el = e.target.closest("[data-ce-field]");
-        if (!el || el.closest("ce-relative")) return;
+        if (!el || isRelativeField(el)) return;
         hoveredField = null;
         fieldHover.style.display = "none";
     });
 
     document.addEventListener("mousedown", (e) => {
         const el = e.target.closest("[data-ce-field]");
-        if (!el || el.closest("ce-relative")) {
+        if (!el || isRelativeField(el)) {
             focusedField = null;
             fieldFocus.style.display = "none";
             return;
@@ -134,35 +136,16 @@ function ceBindSections(fields, send) {
 
         ceApplySectionSettings(el, fields[key]);
 
+        if (getComputedStyle(el).position === "static") {
+            el.style.position = "relative";
+        }
+
         const btn = document.createElement("button");
         btn.className = "ce-section-btn";
         btn.innerHTML = svgGear;
         btn.title = "Настройки секции";
         btn.type = "button";
-        document.body.appendChild(btn);
-
-        const positionBtn = () => {
-            const r = el.getBoundingClientRect();
-            btn.style.top = r.top + 8 + "px";
-            btn.style.right = window.innerWidth - r.right + 8 + "px";
-        };
-
-        const showBtn = () => {
-            btn.style.display = "flex";
-            positionBtn();
-        };
-        const hideBtn = () => {
-            btn.style.display = "none";
-        };
-
-        el.addEventListener("mouseenter", showBtn);
-        el.addEventListener("mouseleave", (e) => {
-            if (!btn.contains(e.relatedTarget)) hideBtn();
-        });
-        btn.addEventListener("mouseenter", showBtn);
-        btn.addEventListener("mouseleave", (e) => {
-            if (!el.contains(e.relatedTarget)) hideBtn();
-        });
+        el.appendChild(btn);
 
         btn.addEventListener("click", (e) => {
             e.stopPropagation();
@@ -171,8 +154,5 @@ function ceBindSections(fields, send) {
                 current: fields[key] ?? {},
             });
         });
-
-        new ResizeObserver(positionBtn).observe(el);
-        window.addEventListener("scroll", positionBtn, { passive: true });
     });
 }

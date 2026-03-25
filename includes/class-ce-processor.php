@@ -80,8 +80,11 @@ class CE_Processor
     {
         $parent = $node->parentNode;
         while ($parent) {
-            if ($parent instanceof DOMElement && strtolower($parent->tagName) === 'ce-relative') {
-                return true;
+            if ($parent instanceof DOMElement) {
+                $tag = strtolower($parent->tagName);
+                if ($tag === 'ce-relative-container' || $tag === 'ce-relative-tabs') {
+                    return true;
+                }
             }
             $parent = $parent->parentNode;
         }
@@ -245,39 +248,107 @@ class CE_Processor
             $rel_key = 'relative_' . $rel_id;
             $ids = $this->fields[$rel_key]['ids'] ?? [];
 
-            $proto = null;
-            foreach ($relative->childNodes as $child) {
-                if ($child instanceof DOMElement && strtolower($child->tagName) === 'ce-relative-template') {
-                    foreach ($child->childNodes as $tmplChild) {
-                        if ($tmplChild instanceof DOMElement) {
-                            $proto = $tmplChild->cloneNode(true);
-                            break;
+            // Собираем данные постов один раз
+            $posts_data = [];
+            foreach ($ids as $post_id) {
+                $post_id = intval($post_id);
+                $fields_raw = get_post_meta($post_id, '_ce_fields', true);
+                $relative_data = [];
+                if ($fields_raw) {
+                    $all = json_decode($fields_raw, true);
+                    $relative_data = $all['_relative'] ?? [];
+                }
+                $posts_data[] = ['id' => $post_id, 'data' => $relative_data];
+            }
+
+            // Ищем ce-relative-tabs и ce-relative-container (на любой глубине внутри ce-relative)
+            $rel_xpath = new DOMXPath($dom);
+            $tabs_zone = $rel_xpath->query('.//ce-relative-tabs', $relative)->item(0);
+            $container_zone = $rel_xpath->query('.//ce-relative-container', $relative)->item(0);
+            $legacy_proto = null;
+
+            if (!$tabs_zone && !$container_zone) {
+                // Старый формат — ищем template прямо в ce-relative
+                foreach ($relative->childNodes as $child) {
+                    if ($child instanceof DOMElement && strtolower($child->tagName) === 'ce-relative-template') {
+                        foreach ($child->childNodes as $tmplChild) {
+                            if ($tmplChild instanceof DOMElement) {
+                                $legacy_proto = $tmplChild->cloneNode(true);
+                                break;
+                            }
                         }
+                        break;
                     }
-                    break;
                 }
             }
 
-            while ($relative->firstChild) {
-                $relative->removeChild($relative->firstChild);
+            // Обрабатываем табы
+            if ($tabs_zone !== null) {
+                $tabs_proto = null;
+                foreach ($tabs_zone->childNodes as $child) {
+                    if ($child instanceof DOMElement && strtolower($child->tagName) === 'ce-relative-template') {
+                        foreach ($child->childNodes as $tmplChild) {
+                            if ($tmplChild instanceof DOMElement) {
+                                $tabs_proto = $tmplChild->cloneNode(true);
+                                break;
+                            }
+                        }
+                        break;
+                    }
+                }
+                while ($tabs_zone->firstChild) {
+                    $tabs_zone->removeChild($tabs_zone->firstChild);
+                }
+                if ($tabs_proto !== null && !empty($posts_data)) {
+                    foreach ($posts_data as $post) {
+                        $tab_node = $tabs_proto->cloneNode(true);
+                        // Вставляем название записи как текст
+                        while ($tab_node->firstChild) $tab_node->removeChild($tab_node->firstChild);
+                        $tab_node->appendChild($dom->createTextNode(get_the_title($post['id'])));
+                        $tabs_zone->appendChild($tab_node);
+                    }
+                }
+                $this->unwrapRepeater($tabs_zone);
             }
 
-            if (!empty($ids) && $proto !== null) {
-                foreach ($ids as $post_id) {
-                    $post_id = intval($post_id);
-                    $fields_raw = get_post_meta($post_id, '_ce_fields', true);
-                    $relative_data = [];
-                    if ($fields_raw) {
-                        $all = json_decode($fields_raw, true);
-                        $relative_data = $all['_relative'] ?? [];
+            // Обрабатываем контент
+            $active_zone = $container_zone ?? $relative;
+            $content_proto = null;
+
+            if ($container_zone !== null) {
+                foreach ($container_zone->childNodes as $child) {
+                    if ($child instanceof DOMElement && strtolower($child->tagName) === 'ce-relative-template') {
+                        foreach ($child->childNodes as $tmplChild) {
+                            if ($tmplChild instanceof DOMElement) {
+                                $content_proto = $tmplChild->cloneNode(true);
+                                break;
+                            }
+                        }
+                        break;
                     }
+                }
+                while ($container_zone->firstChild) {
+                    $container_zone->removeChild($container_zone->firstChild);
+                }
+            } else {
+                // Старый формат
+                $content_proto = $legacy_proto;
+                while ($relative->firstChild) {
+                    $relative->removeChild($relative->firstChild);
+                }
+            }
 
-                    $node = $proto->cloneNode(true);
-                    $relative->appendChild($node);
-
+            if ($content_proto !== null && !empty($posts_data)) {
+                foreach ($posts_data as $post) {
+                    $node = $content_proto->cloneNode(true);
+                    $active_zone->appendChild($node);
                     $node_xpath = new DOMXPath($node->ownerDocument);
-                    $this->applyRelativeDataToNode($node, $node_xpath, $relative_data, $post_id);
+                    $this->applyRelativeDataToNode($node, $node_xpath, $post['data'], $post['id']);
                 }
+            }
+
+            if ($container_zone !== null) {
+                $this->unwrapRepeater($container_zone);
             }
 
             $this->unwrapRepeater($relative);
@@ -357,15 +428,16 @@ class CE_Processor
     }
     private function removeRelativeTemplates(DOMXPath $xpath): void
     {
+        // Удаляем остаточные ce-relative-template которые не были обработаны
         $nodes = $xpath->query('//ce-relative-template');
-        if (!$nodes)
-            return;
-        $toRemove = [];
-        foreach ($nodes as $node) {
-            $toRemove[] = $node;
-        }
-        foreach ($toRemove as $node) {
-            $node->parentNode?->removeChild($node);
+        if ($nodes) {
+            $toRemove = [];
+            foreach ($nodes as $node) {
+                $toRemove[] = $node;
+            }
+            foreach ($toRemove as $node) {
+                $node->parentNode?->removeChild($node);
+            }
         }
     }
 

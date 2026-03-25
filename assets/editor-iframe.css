@@ -1,3 +1,4 @@
+ce-relative-container,
 ce-repeater,
 ce-relative {
     display: contents;
@@ -198,7 +199,9 @@ a[data-ce-field] {
 }
 
 .ce-section-btn {
-    position: fixed;
+    position: absolute;
+    top: 8px;
+    right: 8px;
     display: none;
     align-items: center;
     justify-content: center;
@@ -214,7 +217,11 @@ a[data-ce-field] {
     z-index: 9998;
     pointer-events: all;
     transition: filter 0.15s ease;
-    transform: scale(1.255);
+}
+
+[data-ce-section]:hover > .ce-section-btn,
+.ce-section-btn:hover {
+    display: flex;
 }
 
 .ce-section-btn:hover {
@@ -279,4 +286,13 @@ ce-relative *,
 [data-ce-field],
 [data-ce-section] {
     pointer-events: all !important;
+}
+
+.ce-relative-edit-overlay {
+    display: none;
+}
+
+ce-relative-container:hover + .ce-relative-edit-overlay,
+.ce-relative-edit-overlay:hover {
+    display: flex;
 }

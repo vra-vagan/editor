@@ -70,7 +70,9 @@ class CE_Ajax
         foreach ($ids as $post_id) {
             $raw = get_post_meta($post_id, '_ce_fields', true);
             $all = $raw ? json_decode($raw, true) : [];
-            $result[$post_id] = is_array($all['_relative'] ?? null) ? $all['_relative'] : [];
+            $data = is_array($all['_relative'] ?? null) ? $all['_relative'] : [];
+            $data['_title'] = get_the_title($post_id);
+            $result[$post_id] = $data;
         }
 
         wp_send_json_success($result);

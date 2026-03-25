@@ -10,7 +10,7 @@ function ceBindFlatFields(fields, send, syncRelativeFields, fieldHoverApi) {
     });
 
     document.querySelectorAll("[data-ce-field]").forEach((el) => {
-        if (el.closest("ce-relative")) return;
+        if (el.closest("ce-relative-container") || el.closest("ce-relative-tabs")) return;
         const type = ceFieldType(el);
         if (!type) return;
         if (!el.dataset.ceDefault) el.dataset.ceDefault = ceGetRawDefault(el);
@@ -22,7 +22,7 @@ function ceBindFlatFields(fields, send, syncRelativeFields, fieldHoverApi) {
 
     const getFieldContext = (el) => {
         if (!el.dataset.ceField) return null;
-        if (el.closest("ce-relative")) return null;
+        if (el.closest("ce-relative-container") || el.closest("ce-relative-tabs")) return null;
         const repeater = el.closest("ce-repeater");
         if (repeater) {
             const item = ceRItems(repeater).find((i) => i === el || i.contains(el));
