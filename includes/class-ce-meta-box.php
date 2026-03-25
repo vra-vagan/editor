@@ -1,0 +1,157 @@
+<?php
+
+if (!defined('ABSPATH'))
+    exit;
+
+class CE_Meta_Box
+{
+    public function __construct()
+    {
+        add_action('add_meta_boxes', [$this, 'register']);
+        add_action('admin_enqueue_scripts', [$this, 'enqueueAssets']);
+        add_action('save_post', [$this, 'saveFields'], 10, 2);
+    }
+
+    public function saveFields($post_id, $post)
+    {
+        if (defined('DOING_AUTOSAVE') && DOING_AUTOSAVE)
+            return;
+        if ($post->post_type === 'revision')
+            return;
+
+        if (empty($_POST['_ce_nonce']) || !wp_verify_nonce($_POST['_ce_nonce'], 'ce_save_post_fields'))
+            return;
+
+        if (!current_user_can('edit_post', $post_id))
+            return;
+
+        $fields_raw = $_POST['_ce_fields_input'] ?? null;
+        if ($fields_raw === null)
+            return;
+
+        $fields = json_decode(wp_unslash($fields_raw), true);
+        if (!is_array($fields))
+            return;
+
+        update_post_meta($post_id, '_ce_fields', wp_json_encode(
+            !empty($fields) ? (object) $fields : new \stdClass(),
+            JSON_UNESCAPED_UNICODE
+        ));
+    }
+
+    public function register()
+    {
+        $screen = get_current_screen();
+        if (!$screen || $screen->base !== 'post')
+            return;
+
+        $targets = ['page'];
+
+        $cifrium_cpts = get_option('cifrium_post_types', []);
+        foreach ($cifrium_cpts as $cpt) {
+            if (!empty($cpt['visual_editor']) && !empty($cpt['enabled'])) {
+                $targets[] = sanitize_key($cpt['slug']);
+            }
+        }
+
+        add_meta_box(
+            'cifrium-editor',
+            'Цифриум редактор',
+            [$this, 'render'],
+            $targets,
+            'normal',
+            'high'
+        );
+    }
+
+    public function render($post)
+    {
+        $is_page = $post->post_type === 'page';
+        $template = $is_page ? get_page_template_slug($post->ID) : null;
+        $fields_raw = get_post_meta($post->ID, '_ce_fields', true);
+
+        $fields_decoded = $fields_raw ? json_decode($fields_raw, true) : [];
+        $fields_json = (!empty($fields_decoded) && is_array($fields_decoded))
+            ? wp_json_encode((object) $fields_decoded, JSON_UNESCAPED_UNICODE)
+            : '{}';
+        $nonce = wp_create_nonce('ce_nonce');
+        $has_template = $is_page ? ($template ? '1' : '0') : '1';
+        $preview_nonce = wp_create_nonce('ce_preview_' . $post->ID);
+        $post_permalink = get_permalink($post->ID);
+
+        wp_nonce_field('ce_save_post_fields', '_ce_nonce');
+        echo '<input type="hidden" name="_ce_fields_input" id="_ce_fields_input" value="' . esc_attr($fields_json) . '">';
+
+        echo '<div id="ce-editor-root"
+            data-post-id="' . esc_attr($post->ID) . '"
+            data-nonce="' . esc_attr($nonce) . '"
+            data-ajax-url="' . esc_attr(admin_url('admin-ajax.php')) . '"
+            data-fields=\'' . esc_attr($fields_json) . '\'
+            data-has-template="' . esc_attr($has_template) . '"
+            data-post-permalink="' . esc_attr($post_permalink) . '"
+            data-preview-nonce="' . esc_attr($preview_nonce) . '"
+        >';
+
+        if ($is_page && !$template) {
+            echo '<p id="ce-no-template" style="padding:16px;color:#888;">Выберите шаблон страницы, чтобы активировать редактор.</p>';
+        } else {
+            echo '<div id="ce-toolbar">
+                <span id="ce-status"></span>
+            </div>
+            <div id="ce-canvas-wrapper">
+                <div id="ce-loading">Загрузка шаблона...</div>
+                <iframe id="ce-iframe" frameborder="0" scrolling="no"></iframe>
+            </div>';
+        }
+
+        echo '</div>';
+    }
+
+    public function enqueueAssets($hook)
+    {
+        if (!in_array($hook, ['post.php', 'post-new.php']))
+            return;
+
+        $screen = get_current_screen();
+        if (!$screen)
+            return;
+
+        $targets = ['page'];
+        foreach (get_option('cifrium_post_types', []) as $cpt) {
+            if (!empty($cpt['visual_editor']) && !empty($cpt['enabled'])) {
+                $targets[] = sanitize_key($cpt['slug']);
+            }
+        }
+        if (!in_array($screen->post_type, $targets))
+            return;
+
+        wp_enqueue_media();
+        wp_enqueue_style('wp-color-picker');
+        wp_enqueue_script('wp-color-picker');
+
+        wp_enqueue_style(
+            'ce-editor',
+            CE_URL . 'assets/editor.css',
+            [],
+            CE_VERSION
+        );
+
+        $modules = [
+            'ce-iframe-utils' => 'assets/editor/iframe-utils.js',
+            'ce-iframe-fields' => 'assets/editor/iframe-fields.js',
+            'ce-iframe-repeater' => 'assets/editor/iframe-repeater.js',
+            'ce-iframe-relative' => 'assets/editor/iframe-relative.js',
+            'ce-iframe' => 'assets/editor/iframe.js',
+            'ce-parent-relative-modal' => 'assets/editor/parent-relative-modal.js',
+            'ce-parent' => 'assets/editor/parent.js',
+        ];
+
+        $prev = [];
+        foreach ($modules as $handle => $path) {
+            wp_enqueue_script($handle, CE_URL . $path, $prev, CE_VERSION, true);
+            $prev[] = $handle;
+        }
+
+        wp_enqueue_script('ce-editor', CE_URL . 'assets/editor.js', $prev, CE_VERSION, true);
+    }
+}
