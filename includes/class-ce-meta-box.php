@@ -77,7 +77,6 @@ class CE_Meta_Box
         $nonce = wp_create_nonce('ce_nonce');
         $has_template = $is_page ? ($template ? '1' : '0') : '1';
         $preview_nonce = wp_create_nonce('ce_preview_' . $post->ID);
-        $post_permalink = get_permalink($post->ID);
 
         wp_nonce_field('ce_save_post_fields', '_ce_nonce');
         echo '<input type="hidden" name="_ce_fields_input" id="_ce_fields_input" value="' . esc_attr($fields_json) . '">';
@@ -88,7 +87,6 @@ class CE_Meta_Box
             data-ajax-url="' . esc_attr(admin_url('admin-ajax.php')) . '"
             data-fields=\'' . esc_attr($fields_json) . '\'
             data-has-template="' . esc_attr($has_template) . '"
-            data-post-permalink="' . esc_attr($post_permalink) . '"
             data-preview-nonce="' . esc_attr($preview_nonce) . '"
         >';
 

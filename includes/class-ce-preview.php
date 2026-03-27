@@ -5,66 +5,7 @@ if (!defined('ABSPATH'))
 
 class CE_Preview
 {
-    private string $original_template = '';
-
-    public function __construct()
-    {
-        add_action('pre_get_posts', [$this, 'allowDraftPreview']);
-        add_action('template_redirect', [$this, 'maybeInterceptPreview']);
-    }
-
-    public function allowDraftPreview(\WP_Query $query): void
-    {
-        if (!$query->is_main_query())
-            return;
-        if (empty($_GET['ce_preview']))
-            return;
-
-        $query->set('post_status', ['publish', 'draft', 'pending', 'future', 'private']);
-    }
-
-    public function maybeInterceptPreview(): void
-    {
-        if (!isset($_GET['ce_preview']))
-            return;
-
-        $post_id = !empty($_GET['ce_post_id']) ? intval($_GET['ce_post_id']) : get_the_ID();
-        if (!$post_id)
-            return;
-
-        if (empty($_GET['nonce']) || !wp_verify_nonce($_GET['nonce'], 'ce_preview_' . $post_id))
-            wp_die('Forbidden', 403);
-
-        if (!current_user_can('edit_post', $post_id))
-            wp_die('Forbidden', 403);
-
-        if (!empty($_GET['ce_template'])) {
-            $tpl_slug = sanitize_file_name($_GET['ce_template']);
-            update_post_meta($post_id, '_wp_page_template', $tpl_slug);
-        }
-
-        if (!defined('CE_EDITOR_PREVIEW'))
-            define('CE_EDITOR_PREVIEW', true);
-
-        global $wp_query;
-        if ($wp_query->is_404) {
-            $wp_query->is_404 = false;
-            status_header(200);
-        }
-
-        add_filter('template_include', [$this, 'interceptTemplate'], 999);
-    }
-
-    public function interceptTemplate(string $template): string
-    {
-        $this->original_template = $template;
-        return CE_PATH . 'includes/preview-renderer.php';
-    }
-
-    public function getOriginalTemplate(): string
-    {
-        return $this->original_template;
-    }
+    public function __construct() {}
 
     public function buildFieldsScript(): string
     {

@@ -4,7 +4,6 @@ function initParentEditor() {
 
     const NONCE = root.dataset.nonce;
     const AJAX_URL = root.dataset.ajaxUrl;
-    const POST_PERMALINK = root.dataset.postPermalink || "";
     const PREVIEW_NONCE = root.dataset.previewNonce || "";
 
     let fields = {};
@@ -440,8 +439,9 @@ function initParentEditor() {
         const iframe = document.getElementById("ce-iframe");
         if (!iframe) return;
 
-        const previewUrl = new URL(POST_PERMALINK);
-        previewUrl.searchParams.set("ce_preview", "1");
+        const previewUrl = new URL(AJAX_URL);
+        previewUrl.searchParams.set("action", "ce_preview");
+        previewUrl.searchParams.set("post_id", root.dataset.postId);
         previewUrl.searchParams.set("nonce", PREVIEW_NONCE);
         if (tpl) previewUrl.searchParams.set("ce_template", tpl);
         iframe.src = previewUrl.toString();
