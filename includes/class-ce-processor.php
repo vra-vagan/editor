@@ -5,7 +5,6 @@ if (!defined('ABSPATH'))
 
 class CE_Processor
 {
-
     private array $fields;
 
     public function __construct(array $fields)
@@ -22,8 +21,8 @@ class CE_Processor
 
         libxml_use_internal_errors(true);
         $dom->loadHTML(
-            '<?xml encoding="UTF-8">' . $html,
-            LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD
+            '<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body>' . $html . '</body></html>',
+            LIBXML_HTML_NODEFDTD | LIBXML_NOERROR
         );
         libxml_clear_errors();
 
@@ -36,9 +35,11 @@ class CE_Processor
         $this->removeRelativeTemplates($xpath);
         $this->stripEditorAttributes($xpath);
 
-        $result = $dom->saveHTML();
-        $result = preg_replace('/<\?xml[^>]*>\n?/', '', $result);
-        $result = html_entity_decode($result, ENT_HTML5, 'UTF-8');
+        $body = $dom->getElementsByTagName('body')->item(0);
+        $result = '';
+        foreach ($body->childNodes as $child) {
+            $result .= $dom->saveHTML($child);
+        }
 
         return $result;
     }
@@ -147,10 +148,12 @@ class CE_Processor
 
             $index = 1;
             foreach ($repeater->childNodes as $child) {
-                if ($child->nodeType !== XML_ELEMENT_NODE) continue;
+                if ($child->nodeType !== XML_ELEMENT_NODE)
+                    continue;
                 $index_nodes = (new DOMXPath($dom))->query('.//*[@data-ce-index]|self::*[@data-ce-index]', $child);
                 foreach ($index_nodes as $el) {
-                    while ($el->firstChild) $el->removeChild($el->firstChild);
+                    while ($el->firstChild)
+                        $el->removeChild($el->firstChild);
                     $el->appendChild($dom->createTextNode((string) $index));
                 }
                 $index++;
@@ -248,7 +251,6 @@ class CE_Processor
             $rel_key = 'relative_' . $rel_id;
             $ids = $this->fields[$rel_key]['ids'] ?? [];
 
-            // Собираем данные постов один раз
             $posts_data = [];
             foreach ($ids as $post_id) {
                 $post_id = intval($post_id);
@@ -261,14 +263,12 @@ class CE_Processor
                 $posts_data[] = ['id' => $post_id, 'data' => $relative_data];
             }
 
-            // Ищем ce-relative-tabs и ce-relative-container (на любой глубине внутри ce-relative)
             $rel_xpath = new DOMXPath($dom);
             $tabs_zone = $rel_xpath->query('.//ce-relative-tabs', $relative)->item(0);
             $container_zone = $rel_xpath->query('.//ce-relative-container', $relative)->item(0);
             $legacy_proto = null;
 
             if (!$tabs_zone && !$container_zone) {
-                // Старый формат — ищем template прямо в ce-relative
                 foreach ($relative->childNodes as $child) {
                     if ($child instanceof DOMElement && strtolower($child->tagName) === 'ce-relative-template') {
                         foreach ($child->childNodes as $tmplChild) {
@@ -282,7 +282,6 @@ class CE_Processor
                 }
             }
 
-            // Обрабатываем табы
             if ($tabs_zone !== null) {
                 $tabs_proto = null;
                 foreach ($tabs_zone->childNodes as $child) {
@@ -302,8 +301,8 @@ class CE_Processor
                 if ($tabs_proto !== null && !empty($posts_data)) {
                     foreach ($posts_data as $post) {
                         $tab_node = $tabs_proto->cloneNode(true);
-                        // Вставляем название записи как текст
-                        while ($tab_node->firstChild) $tab_node->removeChild($tab_node->firstChild);
+                        while ($tab_node->firstChild)
+                            $tab_node->removeChild($tab_node->firstChild);
                         $tab_node->appendChild($dom->createTextNode(get_the_title($post['id'])));
                         $tabs_zone->appendChild($tab_node);
                     }
@@ -311,7 +310,6 @@ class CE_Processor
                 $this->unwrapRepeater($tabs_zone);
             }
 
-            // Обрабатываем контент
             $active_zone = $container_zone ?? $relative;
             $content_proto = null;
 
@@ -331,7 +329,6 @@ class CE_Processor
                     $container_zone->removeChild($container_zone->firstChild);
                 }
             } else {
-                // Старый формат
                 $content_proto = $legacy_proto;
                 while ($relative->firstChild) {
                     $relative->removeChild($relative->firstChild);
@@ -397,10 +394,12 @@ class CE_Processor
 
                     $index = 1;
                     foreach ($repeater->childNodes as $child) {
-                        if ($child->nodeType !== XML_ELEMENT_NODE) continue;
+                        if ($child->nodeType !== XML_ELEMENT_NODE)
+                            continue;
                         $index_nodes = (new DOMXPath($repeater->ownerDocument))->query('.//*[@data-ce-index]|self::*[@data-ce-index]', $child);
                         foreach ($index_nodes as $el) {
-                            while ($el->firstChild) $el->removeChild($el->firstChild);
+                            while ($el->firstChild)
+                                $el->removeChild($el->firstChild);
                             $el->appendChild($repeater->ownerDocument->createTextNode((string) $index));
                         }
                         $index++;
@@ -426,9 +425,9 @@ class CE_Processor
         }
         $parent->removeChild($repeater);
     }
+
     private function removeRelativeTemplates(DOMXPath $xpath): void
     {
-        // Удаляем остаточные ce-relative-template которые не были обработаны
         $nodes = $xpath->query('//ce-relative-template');
         if ($nodes) {
             $toRemove = [];
@@ -454,8 +453,10 @@ class CE_Processor
             $key = 'section_' . $section_id;
             $settings = $this->fields[$key] ?? null;
 
-            if ($settings === null)
+            if ($settings === null) {
+                $node->setAttribute('data-animate', 'true');
                 continue;
+            }
 
             if (!empty($settings['hidden'])) {
                 $to_remove[] = $node;
@@ -492,5 +493,4 @@ class CE_Processor
             }
         }
     }
-
 }

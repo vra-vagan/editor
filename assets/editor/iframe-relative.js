@@ -59,7 +59,6 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
                 if (!res.success) return;
                 const dataMap = res.data;
 
-                // Применяем данные к контенту
                 [...contentTarget.children]
                     .filter((c) => c.dataset.ceRelId)
                     .forEach((node) => {
@@ -70,7 +69,6 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
                         stripEditorAttrs(node);
                     });
 
-                // Подставляем названия в табы
                 if (tabsZone) {
                     [...tabsZone.children]
                         .filter((c) => c.dataset.ceRelId)
@@ -94,7 +92,6 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
         const tabsZone = container.querySelector("ce-relative-tabs");
         const containerZone = container.querySelector("ce-relative-container");
 
-        // Очищаем контент (tabsZone очищаем отдельно, темплейты оставляем)
         if (tabsZone) {
             [...tabsZone.children]
                 .filter((c) => c.tagName.toLowerCase() !== "ce-relative-template")
@@ -120,12 +117,10 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
         }
 
         ids.forEach((id) => {
-            // Рендерим контент
             const node = contentProto.cloneNode(true);
             node.dataset.ceRelId = id;
             contentTarget.appendChild(node);
 
-            // Рендерим таб если есть зона табов
             if (tabsZone && tabsProto) {
                 const tab = tabsProto.cloneNode(true);
                 tab.dataset.ceRelId = id;
@@ -135,7 +130,6 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
 
         updateWrapperState(container, true);
 
-        // Применяем active class по data-ce-active-index / data-ce-active-class
         const applyActiveClass = (zone, nodes) => {
             if (!zone) return;
             const idx = parseInt(zone.getAttribute("data-ce-active-index") ?? "");
@@ -159,7 +153,6 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
         const relKey = "relative_" + relId;
         const currentIds = fields[relKey]?.ids || [];
 
-        // Прототип контента — ищем внутри ce-relative-container если есть, иначе прямо в ce-relative
         const containerZoneEl = container.querySelector("ce-relative-container");
         const tmplScope = containerZoneEl ?? container;
         const tmplEl = tmplScope.querySelector(":scope > ce-relative-template");
@@ -171,7 +164,6 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
         const wrapper = container.parentElement;
         container._ceWrapper = wrapper;
 
-        // Ближайший родитель ce-relative-container, пропуская ce-repeater
         const relativeContainer = container.querySelector("ce-relative-container");
         let positionAnchor = relativeContainer?.parentElement;
         while (positionAnchor && ["ce-repeater", "ce-relative"].includes(positionAnchor.tagName.toLowerCase())) {
@@ -179,7 +171,6 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
         }
         if (positionAnchor) positionAnchor.style.position = "relative";
 
-        // Overlay вставляем рядом с ce-relative-container внутри ce-relative
         const containerZoneEl2 = container.querySelector("ce-relative-container");
         const overlay = document.createElement("div");
         overlay.className = "ce-relative-edit-overlay";

@@ -5,11 +5,49 @@ if (!defined('ABSPATH'))
 
 class CE_Meta_Box
 {
+    private array $targets = [];
+
     public function __construct()
     {
         add_action('add_meta_boxes', [$this, 'register']);
         add_action('admin_enqueue_scripts', [$this, 'enqueueAssets']);
         add_action('save_post', [$this, 'saveFields'], 10, 2);
+        add_action('post_submitbox_misc_actions', [$this, 'renderPublishActions']);
+    }
+
+    private function getTargetPostTypes(): array
+    {
+        if ($this->targets) return $this->targets;
+        $targets = ['page'];
+        foreach (get_option('cifrium_post_types', []) as $cpt) {
+            if (!empty($cpt['visual_editor']) && !empty($cpt['enabled'])) {
+                $targets[] = sanitize_key($cpt['slug']);
+            }
+        }
+        $this->targets = $targets;
+        return $this->targets;
+    }
+
+    public function renderPublishActions($post)
+    {
+        if (!in_array($post->post_type, $this->getTargetPostTypes()))
+            return;
+
+        $delete_url = get_delete_post_link($post->ID);
+
+        echo '<div id="ce-major-publishing-actions">
+            <div id="ce-delete-action">';
+
+        if ($delete_url) {
+            echo '<a class="submitdelete deletion" href="' . esc_url($delete_url) . '">' . __('Удалить') . '</a>';
+        }
+
+        echo '</div>
+            <div id="ce-publishing-action">
+                <button type="button" id="ce-save-btn" class="button button-primary button-large">Сохранить</button>
+            </div>
+            <div class="clear"></div>
+        </div>';
     }
 
     public function saveFields($post_id, $post)
@@ -45,20 +83,11 @@ class CE_Meta_Box
         if (!$screen || $screen->base !== 'post')
             return;
 
-        $targets = ['page'];
-
-        $cifrium_cpts = get_option('cifrium_post_types', []);
-        foreach ($cifrium_cpts as $cpt) {
-            if (!empty($cpt['visual_editor']) && !empty($cpt['enabled'])) {
-                $targets[] = sanitize_key($cpt['slug']);
-            }
-        }
-
         add_meta_box(
             'cifrium-editor',
             'Цифриум редактор',
             [$this, 'render'],
-            $targets,
+            $this->getTargetPostTypes(),
             'normal',
             'high'
         );
@@ -114,13 +143,7 @@ class CE_Meta_Box
         if (!$screen)
             return;
 
-        $targets = ['page'];
-        foreach (get_option('cifrium_post_types', []) as $cpt) {
-            if (!empty($cpt['visual_editor']) && !empty($cpt['enabled'])) {
-                $targets[] = sanitize_key($cpt['slug']);
-            }
-        }
-        if (!in_array($screen->post_type, $targets))
+        if (!in_array($screen->post_type, $this->getTargetPostTypes()))
             return;
 
         wp_enqueue_media();
@@ -133,6 +156,8 @@ class CE_Meta_Box
             [],
             CE_VERSION
         );
+
+        wp_add_inline_style('ce-editor', '#major-publishing-actions { display: none !important; }');
 
         $modules = [
             'ce-iframe-utils' => 'assets/editor/iframe-utils.js',

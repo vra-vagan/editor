@@ -50,7 +50,8 @@ class CE_Rest
             return new WP_REST_Response(['success' => false, 'message' => 'Post not found'], 404);
         }
 
-        update_post_meta($post_id, '_ce_fields', wp_json_encode($fields, JSON_UNESCAPED_UNICODE));
+        $to_save = !empty($fields) ? (object) $fields : new \stdClass();
+        update_post_meta($post_id, '_ce_fields', wp_json_encode($to_save, JSON_UNESCAPED_UNICODE));
 
         return new WP_REST_Response(['success' => true, 'post_id' => $post_id], 200);
     }

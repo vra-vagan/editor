@@ -134,7 +134,10 @@ function ceBindSections(fields, send) {
         const sectionId = el.dataset.ceSection;
         const key = "section_" + sectionId;
 
-        ceApplySectionSettings(el, fields[key]);
+        const current = fields[key] ?? {};
+        if (current.animate === undefined) current.animate = true;
+
+        ceApplySectionSettings(el, current);
 
         if (getComputedStyle(el).position === "static") {
             el.style.position = "relative";
@@ -151,7 +154,7 @@ function ceBindSections(fields, send) {
             e.stopPropagation();
             send("open-section-modal", {
                 sectionId,
-                current: fields[key] ?? {},
+                current,
             });
         });
     });

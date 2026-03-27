@@ -83,27 +83,24 @@ class CE_Ajax
     {
         check_ajax_referer('ce_nonce', 'nonce');
 
-        if (!current_user_can('edit_posts')) {
+        if (!current_user_can('edit_posts'))
             wp_send_json_error('Forbidden', 403);
-        }
 
         $post_type = sanitize_key($_GET['post_type'] ?? '');
         if (!$post_type)
             wp_send_json_error('Missing post_type', 400);
 
-        $search = sanitize_text_field($_GET['search'] ?? '');
+        $per_page = 50;
+        $page = max(1, intval($_GET['page'] ?? 1));
 
         $query_args = [
             'post_type' => $post_type,
             'post_status' => ['publish', 'draft'],
-            'posts_per_page' => 50,
+            'posts_per_page' => $per_page,
+            'paged' => $page,
             'orderby' => 'date',
             'order' => 'DESC',
         ];
-
-        if ($search) {
-            $query_args['s'] = $search;
-        }
 
         $query = new WP_Query($query_args);
         $items = [];
@@ -119,7 +116,10 @@ class CE_Ajax
             ];
         }
 
-        wp_send_json_success($items);
+        wp_send_json_success([
+            'items' => $items,
+            'has_more' => $page < $query->max_num_pages,
+        ]);
     }
 
     public function renderPreview()
@@ -140,15 +140,14 @@ class CE_Ajax
 
         if (!empty($_GET['ce_template'])) {
             $tpl_slug = sanitize_file_name($_GET['ce_template']);
-            update_post_meta($post_id, '_wp_page_template', $tpl_slug);
+        } else {
+            $tpl_slug = get_post_meta($post_id, '_wp_page_template', true) ?: null;
         }
 
         global $wp_query, $wp_the_query;
         $wp_query = new WP_Query(['p' => $post_id, 'post_type' => $post->post_type, 'post_status' => 'any']);
         $wp_the_query = $wp_query;
         $wp_query->the_post();
-
-        $tpl_slug = get_post_meta($post_id, '_wp_page_template', true);
 
         if (!$tpl_slug || $tpl_slug === 'default') {
             $candidates = [
@@ -166,14 +165,12 @@ class CE_Ajax
             }
         }
 
-        if (!$tpl_slug) {
+        if (!$tpl_slug)
             wp_die('Template not found', 400);
-        }
 
         $template_path = get_theme_file_path($tpl_slug);
-        if (!$template_path || !file_exists($template_path)) {
+        if (!$template_path || !file_exists($template_path))
             wp_die('Template file not found: ' . esc_html($tpl_slug), 404);
-        }
 
         if (!defined('CE_EDITOR_PREVIEW'))
             define('CE_EDITOR_PREVIEW', true);
@@ -185,9 +182,8 @@ class CE_Ajax
         do_action('wp_enqueue_scripts');
 
         global $wp_scripts;
-        if ($wp_scripts instanceof WP_Scripts) {
+        if ($wp_scripts instanceof WP_Scripts)
             $wp_scripts->queue = [];
-        }
 
         header('Content-Type: text/html; charset=UTF-8');
         echo '<!DOCTYPE html>';

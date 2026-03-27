@@ -392,3 +392,15 @@
 .ce-editor-modal .wp-color-picker {
     height: 2rem;
 }
+
+#ce-major-publishing-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1.25rem;
+    padding: var(--card-padding-sm);
+}
+
+#ce-major-publishing-actions .clear {
+    display: none;
+}

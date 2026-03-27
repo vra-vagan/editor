@@ -10,6 +10,12 @@ function initRelativeModal({ NONCE, AJAX_URL, getFields, setFields }) {
     let relativeId = "";
     let relativeIframe = null;
 
+    let currentPage = 1;
+    let hasMore = false;
+    let isLoading = false;
+    let scrollSentinel = null;
+    let scrollObserver = null;
+
     const buildModal = () => {
         const ov = document.createElement("div");
         ov.className = "ce-relative-modal-overlay";
@@ -21,7 +27,6 @@ function initRelativeModal({ NONCE, AJAX_URL, getFields, setFields }) {
             <div class="ce-relative-modal__body">
                 <div class="ce-relative-modal__left">
                     <div class="ce-relative-modal__col-title">Все записи</div>
-
                     <div class="ce-relative-modal__list" data-rel-list></div>
                 </div>
                 <div class="ce-relative-modal__right">
@@ -54,10 +59,14 @@ function initRelativeModal({ NONCE, AJAX_URL, getFields, setFields }) {
         relativeId = rid;
         relativeIframe = iframe;
         allItems = [];
+        currentPage = 1;
+        hasMore = false;
+        isLoading = false;
+
         modal.querySelector("[data-rel-list]").innerHTML = "<p class='ce-modal-loading'>Загрузка...</p>";
         modal.querySelector("[data-rel-selected]").innerHTML = "";
         modal.classList.add("is-open");
-        fetchItems();
+        fetchItems(1);
     };
 
     const close = () => modal?.classList.remove("is-open");
@@ -73,33 +82,100 @@ function initRelativeModal({ NONCE, AJAX_URL, getFields, setFields }) {
         close();
     };
 
-    const fetchItems = () => {
-        const params = new URLSearchParams({ action: "ce_get_post_type", nonce: NONCE, post_type: postType });
+    const fetchItems = (page) => {
+        if (isLoading) return;
+        isLoading = true;
+
+        const params = new URLSearchParams({ action: "ce_get_post_type", nonce: NONCE, post_type: postType, page });
         fetch(`${AJAX_URL}?${params}`)
             .then((r) => r.json())
             .then((data) => {
+                isLoading = false;
                 if (!data.success) return;
-                allItems = data.data;
-                renderList();
-                renderSelected();
-            });
+
+                const newItems = data.data.items ?? [];
+                hasMore = data.data.has_more ?? false;
+
+                if (page === 1) {
+                    allItems = newItems;
+                    renderList();
+                    renderSelected();
+                } else {
+                    allItems = [...allItems, ...newItems];
+                    appendItems(newItems);
+                }
+
+                currentPage = page;
+                updateSentinel();
+            })
+            .catch(() => { isLoading = false; });
+    };
+
+    const updateSentinel = () => {
+        const list = modal.querySelector("[data-rel-list]");
+
+        if (scrollObserver) {
+            scrollObserver.disconnect();
+            scrollObserver = null;
+        }
+        if (scrollSentinel) {
+            scrollSentinel.remove();
+            scrollSentinel = null;
+        }
+
+        if (!hasMore) return;
+
+        scrollSentinel = document.createElement("div");
+        scrollSentinel.className = "ce-relative-modal__sentinel";
+        list.appendChild(scrollSentinel);
+
+        scrollObserver = new IntersectionObserver((entries) => {
+            if (entries[0].isIntersecting && !isLoading) {
+                fetchItems(currentPage + 1);
+            }
+        }, { root: list, threshold: 0.1 });
+
+        scrollObserver.observe(scrollSentinel);
     };
 
     const renderList = () => {
         const list = modal.querySelector("[data-rel-list]");
         list.innerHTML = "";
-        allItems.forEach((item) => {
+        appendItems(allItems);
+    };
+
+    const appendItems = (items) => {
+        const list = modal.querySelector("[data-rel-list]");
+
+        if (scrollSentinel) scrollSentinel.remove();
+
+        items.forEach((item) => {
             const sel = selectedIds.includes(item.id);
             const div = document.createElement("div");
             div.className = "ce-relative-modal__item" + (sel ? " is-selected" : "");
+            div.dataset.relItemId = item.id;
             div.innerHTML = `<span class="ce-relative-modal__item-title">${item.title}</span>`;
             div.addEventListener("click", () => {
-                if (selectedIds.includes(item.id)) selectedIds = selectedIds.filter((id) => id !== item.id);
-                else selectedIds.push(item.id);
-                renderList();
+                if (selectedIds.includes(item.id)) {
+                    selectedIds = selectedIds.filter((id) => id !== item.id);
+                    div.classList.remove("is-selected");
+                } else {
+                    selectedIds.push(item.id);
+                    div.classList.add("is-selected");
+                }
                 renderSelected();
             });
             list.appendChild(div);
+        });
+
+        if (scrollSentinel) list.appendChild(scrollSentinel);
+    };
+
+    const syncListSelection = () => {
+        const list = modal.querySelector("[data-rel-list]");
+        list.querySelectorAll("[data-rel-item-id]").forEach((div) => {
+            const id = parseInt(div.dataset.relItemId);
+            div.classList.toggle("is-selected", selectedIds.includes(id));
         });
     };
 
@@ -115,7 +191,7 @@ function initRelativeModal({ NONCE, AJAX_URL, getFields, setFields }) {
             div.innerHTML = `<span class="ce-relative-modal__selected-item-handle" data-rel-drag-handle>${svgGrip}</span><span class="ce-relative-modal__selected-item-title">${title}</span><button class="ce-relative-modal__selected-item-remove" data-rel-remove>${svgRemove}</button>`;
             div.querySelector("[data-rel-remove]").addEventListener("click", () => {
                 selectedIds = selectedIds.filter((i) => i !== id);
-                renderList();
+                syncListSelection();
                 renderSelected();
             });
             list.appendChild(div);
@@ -124,9 +200,6 @@ function initRelativeModal({ NONCE, AJAX_URL, getFields, setFields }) {
 
     const bindDnD = (list) => {
         let drag = null;
-
-        const ph = document.createElement("div");
-        ph.className = "ce-relative-modal__selected-placeholder";
 
         const overlay = document.createElement("div");
         overlay.className = "ce-relative-modal__drag-overlay";
@@ -217,7 +290,7 @@ function initRelativeModal({ NONCE, AJAX_URL, getFields, setFields }) {
                 swapInList(drag.item, drag.overTarget);
             }
             selectedIds = [...list.querySelectorAll(".ce-relative-modal__selected-item")].map((i) => parseInt(i.dataset.relId));
-            renderList();
+            syncListSelection();
             drag = null;
         });
 

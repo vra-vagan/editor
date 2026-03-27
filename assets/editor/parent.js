@@ -5,6 +5,7 @@ function initParentEditor() {
     const NONCE = root.dataset.nonce;
     const AJAX_URL = root.dataset.ajaxUrl;
     const PREVIEW_NONCE = root.dataset.previewNonce || "";
+    const POST_ID = root.dataset.postId;
 
     let fields = {};
     let isDirty = false;
@@ -31,13 +32,60 @@ function initParentEditor() {
 
     const renderEditor = (tpl) => {
         root.dataset.hasTemplate = "1";
-        root.innerHTML = `<div id="ce-canvas-wrapper">
+        root.innerHTML = `<div id="ce-toolbar">
+                <span id="ce-status"></span>
+            </div>
+            <div id="ce-canvas-wrapper">
                 <div id="ce-loading">Загрузка шаблона...</div>
                 <iframe id="ce-iframe" frameborder="0" scrolling="no"></iframe>
             </div>`;
         isDirty = false;
         bindEditorUI();
         loadTemplate(tpl);
+    };
+
+    const bindSaveButton = () => {
+        const saveBtn = document.getElementById("ce-save-btn");
+        if (!saveBtn) return;
+
+        saveBtn.addEventListener("click", () => {
+            const iframe = document.getElementById("ce-iframe");
+            saveBtn.disabled = true;
+            saveBtn.textContent = "Сохранение...";
+
+            const doSave = () => {
+                const input = document.getElementById("_ce_fields_input");
+                if (input) input.value = JSON.stringify(fields);
+                isDirty = false;
+                saveBtn.textContent = "Сохранить";
+                saveBtn.disabled = false;
+
+                const postForm = document.getElementById("post");
+                if (postForm) {
+                    const statusInput = document.createElement("input");
+                    statusInput.type = "hidden";
+                    statusInput.name = "post_status";
+                    statusInput.value = "publish";
+                    postForm.appendChild(statusInput);
+                    postForm.submit();
+                }
+            };
+
+            if (!iframe?.contentWindow) {
+                doSave();
+                return;
+            }
+
+            const onSync = (e) => {
+                if (!e.data || e.data.source !== "ce-editor" || e.data.type !== "fields-synced") return;
+                window.removeEventListener("message", onSync);
+                fields = e.data.payload.fields;
+                doSave();
+            };
+            window.addEventListener("message", onSync);
+            iframe.contentWindow.postMessage({ source: "ce-parent", type: "request-sync" }, window.location.origin);
+            iframe.contentWindow.document?.activeElement?.blur();
+        });
     };
 
     let messageHandler = null;
@@ -70,6 +118,9 @@ function initParentEditor() {
             if (type === "field-change") {
                 fields = payload.fields;
                 isDirty = true;
+            }
+            if (type === "fields-synced") {
+                fields = payload.fields;
             }
             if (type === "open-media") openMediaPicker(payload, iframe);
             if (type === "open-link-modal") openLinkModal(payload, iframe);
@@ -279,66 +330,11 @@ function initParentEditor() {
         frame.open();
     };
 
-    const requestIframeSync = () =>
-        new Promise((resolve) => {
-            const iframe = document.getElementById("ce-iframe");
-            if (!iframe?.contentWindow) {
-                resolve();
-                return;
-            }
-            const onSync = (e) => {
-                if (!e.data || e.data.source !== "ce-editor" || e.data.type !== "fields-synced") return;
-                window.removeEventListener("message", onSync);
-                fields = e.data.payload.fields;
-                resolve();
-            };
-            window.addEventListener("message", onSync);
-            iframe.contentWindow.postMessage({ source: "ce-parent", type: "request-sync" }, window.location.origin);
-            setTimeout(() => {
-                window.removeEventListener("message", onSync);
-                resolve();
-            }, 500);
-        });
-
     window.addEventListener("beforeunload", (e) => {
         if (!isDirty) return;
         e.preventDefault();
         e.returnValue = "";
     });
-
-    const postForm = document.getElementById("post");
-    if (postForm) {
-        let _syncing = false;
-        let _submitBtn = null;
-
-        postForm.addEventListener(
-            "click",
-            (e) => {
-                const btn = e.target.closest("input[type=submit], button[type=submit]");
-                if (btn) _submitBtn = btn;
-            },
-            true,
-        );
-
-        postForm.addEventListener("submit", (e) => {
-            if (_syncing) return;
-            e.preventDefault();
-            _syncing = true;
-            requestIframeSync().then(() => {
-                const input = document.getElementById("_ce_fields_input");
-                if (input) input.value = JSON.stringify(fields);
-                isDirty = false;
-                if (_submitBtn?.name) {
-                    const h = document.createElement("input");
-                    h.type = "hidden";
-                    h.name = _submitBtn.name;
-                    h.value = _submitBtn.value || "";
-                    postForm.appendChild(h);
-                }
-                postForm.submit();
-            });
-        });
-    }
 
     const openFormModal = (() => {
         let overlay = null;
@@ -441,11 +437,13 @@ function initParentEditor() {
 
         const previewUrl = new URL(AJAX_URL);
         previewUrl.searchParams.set("action", "ce_preview");
-        previewUrl.searchParams.set("post_id", root.dataset.postId);
+        previewUrl.searchParams.set("post_id", POST_ID);
         previewUrl.searchParams.set("nonce", PREVIEW_NONCE);
         if (tpl) previewUrl.searchParams.set("ce_template", tpl);
         iframe.src = previewUrl.toString();
     }
+
+    bindSaveButton();
 
     if (root.dataset.hasTemplate === "1") {
         bindEditorUI();
