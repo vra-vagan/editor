@@ -32,55 +32,64 @@ class CE_Frontend
             return $html;
 
         $fields_raw = get_post_meta($post_id, '_ce_fields', true);
-        $fields = $fields_raw ? json_decode($fields_raw, true) : null;
+        $fields = $fields_raw ? json_decode($fields_raw, true) : [];
 
-        if (!is_array($fields) || empty($fields))
-            return $this->stripCustomTags($html);
+        if (!is_array($fields))
+            $fields = [];
 
-        $body_start = strpos($html, '<body');
-        $body_end = strrpos($html, '</body>');
+        $html = $this->processSections($html, $fields);
 
-        if ($body_start === false || $body_end === false)
-            return $this->stripCustomTags($html);
-
-        $body_tag_end = strpos($html, '>', $body_start);
-        if ($body_tag_end === false)
-            return $this->stripCustomTags($html);
-
-        $before = substr($html, 0, $body_tag_end + 1);
-        $body = substr($html, $body_tag_end + 1, $body_end - $body_tag_end - 1);
-        $after = substr($html, $body_end);
-
-        $body = $this->processForms($body, $fields);
-
-        $processor = new CE_Processor($fields);
-        $body = $processor->process($body);
-
-        return $before . $body . $after;
-    }
-
-    private function processForms(string $html, array $fields): string
-    {
-        return preg_replace_callback(
-            '#<ce-form[^>]*id="([^"]+)"[^>]*>.*?</ce-form>#s',
-            function ($matches) use ($fields) {
-                $id = $matches[1];
-                $shortcode = $fields['form_' . $id]['shortcode'] ?? '';
-                if (!$shortcode) return '';
-                return do_shortcode($shortcode);
-            },
-            $html
-        );
-    }
-
-    private function stripCustomTags(string $html): string
-    {
-        $html = preg_replace('#<ce-relative-template>.*?</ce-relative-template>#s', '', $html);
-        $html = preg_replace('#</?ce-repeater[^>]*>#', '', $html);
-        $html = preg_replace('#</?ce-relative[^>]*>#', '', $html);
-        $html = preg_replace('#</?ce-relative-tabs[^>]*>#', '', $html);
-        $html = preg_replace('#</?ce-relative-container[^>]*>#', '', $html);
-        $html = preg_replace('#<ce-form[^>]*>.*?</ce-form>#s', '', $html);
         return $html;
+    }
+
+    private function processSections(string $html, array $fields): string
+    {
+        libxml_use_internal_errors(true);
+
+        $dom = new DOMDocument('1.0', 'UTF-8');
+        $dom->loadHTML($html, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+
+        $xpath = new DOMXPath($dom);
+        $nodes = $xpath->query('//*[@data-ce-section]');
+
+        foreach ($nodes as $node) {
+            $section_id = $node->getAttribute('data-ce-section');
+            $key = 'section_' . $section_id;
+            $settings = $fields[$key] ?? null;
+
+            if ($settings === null) {
+                $node->setAttribute('data-animate', 'true');
+                continue;
+            }
+
+            if (!empty($settings['hidden'])) {
+                $node->parentNode->removeChild($node);
+                continue;
+            }
+
+            if (!empty($settings['animate'])) {
+                $node->setAttribute('data-animate', 'true');
+            }
+
+            if (!empty($settings['bg'])) {
+                $style = $node->getAttribute('style');
+                $style .= 'background:' . $settings['bg'] . ';';
+                $node->setAttribute('style', $style);
+            }
+        }
+
+        return $dom->saveHTML();
+    }
+
+    private function addAttrToTag(string $tag, string $attr, string $value): string
+    {
+        return preg_replace('#(\s*/?>)$#', ' ' . $attr . '="' . esc_attr($value) . '"$1', $tag);
+    }
+
+    private function addStyleToTag(string $tag, string $style): string
+    {
+        if (preg_match('#\bstyle="([^"]*)"#', $tag))
+            return preg_replace('#\bstyle="([^"]*)"#', 'style="$1' . $style . '"', $tag);
+        return preg_replace('#(\s*/?>)$#', ' style="' . $style . '"$1', $tag);
     }
 }

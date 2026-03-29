@@ -52,6 +52,10 @@ class CE_Ajax
         if (!$form_id)
             wp_send_json_error('Missing form_id');
 
+        $post = get_post($form_id);
+        if (!$post || $post->post_type !== 'wpcf7_contact_form' || $post->post_status !== 'publish')
+            wp_send_json_error('Form not found');
+
         $shortcode = "[contact-form-7 id='{$form_id}']";
         wp_send_json_success(do_shortcode($shortcode));
     }

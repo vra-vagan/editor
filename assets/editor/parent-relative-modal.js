@@ -72,14 +72,47 @@ function initRelativeModal({ NONCE, AJAX_URL, getFields, setFields }) {
     const close = () => modal?.classList.remove("is-open");
 
     const save = () => {
-        const fields = getFields();
-        fields["relative_" + relativeId] = { ids: [...selectedIds] };
-        setFields(fields);
-        relativeIframe?.contentWindow.postMessage(
-            { source: "ce-parent", type: "relative-updated", payload: { relativeId, ids: selectedIds, items: allItems.filter((i) => selectedIds.includes(i.id)) } },
-            window.location.origin,
-        );
-        close();
+        const saveBtn = modal.querySelector("[data-rel-save]");
+        saveBtn.disabled = true;
+        saveBtn.textContent = "Сохранение...";
+
+        const ids = [...selectedIds];
+        const doSave = (prefetched = false) => {
+            const fields = getFields();
+            fields["relative_" + relativeId] = { ids };
+            setFields(fields);
+            if (!prefetched) {
+                relativeIframe?.contentWindow.postMessage(
+                    { source: "ce-parent", type: "relative-updated", payload: { relativeId, ids, items: allItems.filter((i) => ids.includes(i.id)) } },
+                    window.location.origin,
+                );
+            }
+            close();
+            saveBtn.disabled = false;
+            saveBtn.textContent = "Сохранить";
+        };
+
+        if (!ids.length || !AJAX_URL || !NONCE) {
+            doSave();
+            return;
+        }
+
+        const params = new URLSearchParams({ action: "ce_get_relative_data", nonce: NONCE });
+        ids.forEach((id) => params.append("ids[]", id));
+        fetch(`${AJAX_URL}?${params}`)
+            .then((r) => r.json())
+            .then((res) => {
+                if (res.success) {
+                    relativeIframe?.contentWindow.postMessage(
+                        { source: "ce-parent", type: "relative-prefetched", payload: { relativeId, ids, data: res.data } },
+                        window.location.origin,
+                    );
+                    doSave(true);
+                } else {
+                    doSave();
+                }
+            })
+            .catch(() => doSave());
     };
 
     const fetchItems = (page) => {
@@ -108,7 +141,9 @@ function initRelativeModal({ NONCE, AJAX_URL, getFields, setFields }) {
                 currentPage = page;
                 updateSentinel();
             })
-            .catch(() => { isLoading = false; });
+            .catch(() => {
+                isLoading = false;
+            });
     };
 
     const updateSentinel = () => {
@@ -129,11 +164,14 @@ function initRelativeModal({ NONCE, AJAX_URL, getFields, setFields }) {
         scrollSentinel.className = "ce-relative-modal__sentinel";
         list.appendChild(scrollSentinel);
 
-        scrollObserver = new IntersectionObserver((entries) => {
-            if (entries[0].isIntersecting && !isLoading) {
-                fetchItems(currentPage + 1);
-            }
-        }, { root: list, threshold: 0.1 });
+        scrollObserver = new IntersectionObserver(
+            (entries) => {
+                if (entries[0].isIntersecting && !isLoading) {
+                    fetchItems(currentPage + 1);
+                }
+            },
+            { root: list, threshold: 0.1 },
+        );
 
         scrollObserver.observe(scrollSentinel);
     };

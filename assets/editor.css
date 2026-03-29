@@ -135,6 +135,7 @@
     padding: 12px;
     color: var(--c-muted, #777);
     font-size: 13px;
+    margin: 0;
 }
 
 .ce-relative-modal__item,

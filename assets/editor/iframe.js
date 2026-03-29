@@ -4,47 +4,74 @@ function initIframeEditor() {
 
     const send = (type, payload = {}) => window.parent.postMessage({ source: "ce-editor", type, payload }, window.location.origin);
 
-    const syncRepeater = (container) => {
-        fields[ceRepeaterKey(container)] = { items: ceRItems(container).map(ceSnapshotItem) };
-        syncRelativeFields();
-        send("field-change", { fields });
-    };
-
     const syncRelativeFields = () => {
         const relative = {};
-
         document.querySelectorAll("[data-ce-field][data-ce-relative-field]").forEach((el) => {
-            if (el.closest("ce-repeater")) return;
+            if (el.closest("[data-ce-repeater]")) return;
             const key = el.dataset.ceField;
             const type = ceFieldType(el);
             if (!type || !key) return;
             if (type === "image") {
                 relative[key] = { value: el.src || el.dataset.ceDefault || "" };
-            } else if (type === "link") {
+            } else if (type === "link" || type === "link_file") {
                 relative[key] = { value: { text: el.textContent.trim(), href: el.dataset.ceHref || "", target: el.dataset.ceTarget || "" } };
             } else {
                 relative[key] = { value: el.textContent.trim() || el.dataset.ceDefault || "" };
             }
         });
-
-        document.querySelectorAll("ce-repeater").forEach((container) => {
-            if (container.closest("ce-relative")) return;
+        document.querySelectorAll("[data-ce-repeater]").forEach((container) => {
+            if (container.closest("[data-ce-relative]")) return;
+            if (container.closest("[data-ce-repeater-template]")) return;
             const hasRelative = container.querySelector("[data-ce-relative-field]");
             if (!hasRelative) return;
             const key = ceRepeaterKey(container);
-            if (fields[key]) relative[key] = fields[key];
+            if (!fields[key]) return;
+            // пересобираем снапшот с актуальными данными вложенных repeaterей
+            const items = (fields[key].items || []).map((snap) => {
+                const updated = { ...snap };
+                const tmpl = container.querySelector(":scope > [data-ce-repeater-template]");
+                if (tmpl) {
+                    tmpl.querySelectorAll("[data-ce-repeater]").forEach((nested) => {
+                        const nk = ceRepeaterKey(nested);
+                        if (fields[nk]) updated[nk] = fields[nk];
+                    });
+                }
+                return updated;
+            });
+            relative[key] = { ...fields[key], items };
         });
-
         if (Object.keys(relative).length > 0) fields._relative = relative;
+    };
+
+    const commitField = (el, value) => {
+        ceApplyEntryToEl(el, { value, _deleted: false });
+        fields[el.dataset.ceField] = { value, _deleted: false };
+        syncRelativeFields();
+        send("field-change", { fields });
+    };
+
+    const commitRepeater = (container) => {
+        fields[ceRepeaterKey(container)] = { items: ceRItems(container).map(ceSnapshotItem) };
+        syncRelativeFields();
+        send("field-change", { fields });
+    };
+
+    const syncRepeater = commitRepeater;
+
+    const findRepeaterEl = (rKey, itemIdx, key) => {
+        const container = [...document.querySelectorAll("[data-ce-repeater]")].find((c) => ceRepeaterKey(c) === rKey);
+        if (!container) return null;
+        const item = ceRItems(container).find((el) => el.dataset.ceIdx === itemIdx);
+        const el = item?.dataset.ceField === key ? item : item?.querySelector(`[data-ce-field="${key}"]`);
+        return { container, el };
     };
 
     const applyFields = () => {
         document.querySelectorAll("[data-ce-field]").forEach((el) => {
-            if (el.closest("ce-repeater")) return;
+            if (el.closest("[data-ce-repeater]")) return;
             if (!el.dataset.ceDefault) el.dataset.ceDefault = ceGetRawDefault(el);
-            ceApplyEntryToEl(el, fields[el.dataset.ceField]);
+            ceApplyEntryToEl(el, fields[el.dataset.ceField] ?? fields._relative?.[el.dataset.ceField]);
         });
-
         ceApplyRepeaters(fields);
     };
 
@@ -58,10 +85,7 @@ function initIframeEditor() {
             applyFields();
             const fieldHoverApi = ceBindFieldHover();
             ceBindFlatFields(fields, send, syncRelativeFields, fieldHoverApi);
-            document.querySelectorAll("ce-repeater").forEach((container) => {
-                if (container.closest("ce-relative")) return;
-                ceBindRepeater(container, fields, send, syncRepeater);
-            });
+            ceBindRepeaters(fields, send, syncRepeater);
             ceBindRelatives(fields, send, payload.ajaxUrl, payload.nonce);
             ceBindForms(fields, send, payload.ajaxUrl, payload.nonce);
             ceBindSections(fields, send);
@@ -77,34 +101,33 @@ function initIframeEditor() {
             };
             sendResize();
             new ResizeObserver(debouncedResize).observe(document.body);
+            return;
         }
 
         if (type === "media-selected") {
             const { key, url, repeaterKey: rKey, itemIdx } = payload;
             if (rKey) {
-                const container = [...document.querySelectorAll("ce-repeater")].find((c) => ceRepeaterKey(c) === rKey);
+                const { container, el } = findRepeaterEl(rKey, itemIdx, key) ?? {};
                 if (!container) return;
-                const item = ceRItems(container).find((el) => el.dataset.ceIdx === itemIdx);
-                const img = item?.dataset.ceField === key ? item : item?.querySelector(`[data-ce-field="${key}"]`);
-                if (img) {
-                    img.src = url;
-                    delete img.dataset.ceDeleted;
+                if (el) {
+                    el.src = url;
+                    delete el.dataset.ceDeleted;
                 }
-                syncRepeater(container);
+                commitRepeater(container);
             } else {
-                fields[key] = { value: url, _deleted: false };
-                const img = document.querySelector(`[data-ce-field="${key}"]`);
-                if (img) {
-                    img.src = url;
-                    delete img.dataset.ceDeleted;
+                const el = document.querySelector(`[data-ce-field="${key}"]`);
+                if (el) {
+                    el.src = url;
+                    delete el.dataset.ceDeleted;
                 }
-                send("field-change", { fields });
+                commitField(el ?? { dataset: { ceField: key } }, url);
             }
+            return;
         }
 
         if (type === "request-sync") {
-            document.querySelectorAll("ce-repeater").forEach((container) => {
-                if (container.closest("ce-relative")) return;
+            document.querySelectorAll("[data-ce-repeater]").forEach((container) => {
+                if (container.closest("[data-ce-relative]")) return;
                 fields[ceRepeaterKey(container)] = { items: ceRItems(container).map(ceSnapshotItem) };
             });
             syncRelativeFields();
@@ -114,45 +137,68 @@ function initIframeEditor() {
 
         if (type === "link-updated") {
             const { key, repeaterKey: rKey, itemIdx, text, href, target } = payload;
-            const applyLinkToEl = (el) => {
+            const applyToEl = (el) => {
                 const textTarget = el.querySelector("*") || el;
                 textTarget.textContent = text || el.dataset.ceDefault || "";
                 el.dataset.ceHref = href;
                 el.dataset.ceTarget = target;
             };
             if (rKey) {
-                const container = [...document.querySelectorAll("ce-repeater")].find((c) => ceRepeaterKey(c) === rKey);
+                const { container, el } = findRepeaterEl(rKey, itemIdx, key) ?? {};
                 if (!container) return;
-                const items = ceRItems(container);
-                const item = items.find((el) => el.dataset.ceIdx === itemIdx);
-                const el = item?.dataset.ceField === key ? item : item?.querySelector(`[data-ce-field="${key}"]`);
-                if (el) applyLinkToEl(el);
-                syncRepeater(container);
+                if (el) applyToEl(el);
+                commitRepeater(container);
             } else {
                 const el = document.querySelector(`[data-ce-field="${key}"]`);
-                if (el) applyLinkToEl(el);
-                fields[key] = { value: { text, href, target }, _deleted: false };
-                syncRelativeFields();
-                send("field-change", { fields });
+                if (el) applyToEl(el);
+                commitField(el ?? { dataset: { ceField: key } }, { text, href, target });
+            }
+            return;
+        }
+
+        if (type === "link-file-selected") {
+            const { key, url, repeaterKey: rKey, itemIdx } = payload;
+            const applyToEl = (el) => {
+                el.dataset.ceHref = url;
+                el.dataset.ceTarget = "_blank";
+            };
+            if (rKey) {
+                const { container, el } = findRepeaterEl(rKey, itemIdx, key) ?? {};
+                if (!container) return;
+                if (el) applyToEl(el);
+                commitRepeater(container);
+            } else {
+                const el = document.querySelector(`[data-ce-field="${key}"]`);
+                if (el) applyToEl(el);
+                const text = el?.textContent.trim() || el?.dataset.ceDefault || "";
+                commitField(el ?? { dataset: { ceField: key } }, { text, href: url, target: "_blank" });
             }
             return;
         }
 
         if (type === "form-updated") {
             const { formId, shortcode, cfFormId } = payload;
-            const el = document.querySelector(`ce-form[id="${formId}"]`);
+            const el = document.querySelector(`[data-ce-form="${formId}"]`);
             if (el) el._ceRenderForm?.(shortcode, cfFormId);
             fields["form_" + formId] = { shortcode, form_id: cfFormId };
             send("field-change", { fields });
             return;
         }
 
+        if (type === "relative-prefetched") {
+            const { relativeId, ids, data } = payload;
+            const container = document.querySelector(`[data-ce-relative="${relativeId}"]`);
+            if (!container) return;
+            container._ceRenderRelative?.(ids, data);
+            return;
+        }
+
         if (type === "relative-updated") {
             const { relativeId, ids } = payload;
-            const container = document.querySelector(`ce-relative[id="${relativeId}"]`);
+            const container = document.querySelector(`[data-ce-relative="${relativeId}"]`);
             if (!container) return;
             container._ceRenderRelative?.(ids);
-            send("field-change", { fields });
+            return;
         }
 
         if (type === "section-updated") {
@@ -161,6 +207,7 @@ function initIframeEditor() {
             const el = document.querySelector(`[data-ce-section="${sectionId}"]`);
             if (el) ceApplySectionSettings(el, settings);
             send("field-change", { fields });
+            return;
         }
     });
 

@@ -10,7 +10,7 @@ function ceBindFlatFields(fields, send, syncRelativeFields, fieldHoverApi) {
     });
 
     document.querySelectorAll("[data-ce-field]").forEach((el) => {
-        if (el.closest("ce-relative-container") || el.closest("ce-relative-tabs")) return;
+        if (el.closest("[data-ce-relative]")) return;
         const type = ceFieldType(el);
         if (!type) return;
         if (!el.dataset.ceDefault) el.dataset.ceDefault = ceGetRawDefault(el);
@@ -22,8 +22,8 @@ function ceBindFlatFields(fields, send, syncRelativeFields, fieldHoverApi) {
 
     const getFieldContext = (el) => {
         if (!el.dataset.ceField) return null;
-        if (el.closest("ce-relative-container") || el.closest("ce-relative-tabs")) return null;
-        const repeater = el.closest("ce-repeater");
+        if (el.closest("[data-ce-relative]")) return null;
+        const repeater = el.closest("[data-ce-repeater]");
         if (repeater) {
             const item = ceRItems(repeater).find((i) => i === el || i.contains(el));
             return { isRepeater: true, repeater, item };
@@ -31,9 +31,13 @@ function ceBindFlatFields(fields, send, syncRelativeFields, fieldHoverApi) {
         return { isRepeater: false };
     };
 
-    const syncField = (el, context) => {
-        if (context.isRepeater) {
-            const key = el.dataset.ceField;
+    const repeaterPayload = (ctx) => ({
+        repeaterKey: ctx.isRepeater ? ceRepeaterKey(ctx.repeater) : null,
+        itemIdx: ctx.isRepeater ? ctx.item?.dataset.ceIdx : null,
+    });
+
+    const syncField = (el, ctx) => {
+        if (ctx.isRepeater) {
             const v = el.textContent.trim();
             if (!v) {
                 el.textContent = el.dataset.ceDefault || "";
@@ -41,8 +45,7 @@ function ceBindFlatFields(fields, send, syncRelativeFields, fieldHoverApi) {
             } else {
                 delete el.dataset.ceDeleted;
             }
-            const syncFn = context.repeater._ceSyncRepeater;
-            if (syncFn) syncFn(context.repeater);
+            ctx.repeater._ceSyncRepeater?.(ctx.repeater);
         } else {
             const key = el.dataset.ceField;
             const v = el.textContent.trim();
@@ -65,9 +68,9 @@ function ceBindFlatFields(fields, send, syncRelativeFields, fieldHoverApi) {
         if (!el) return;
         const ctx = getFieldContext(el);
         if (!ctx || ceFieldType(el) !== "text") return;
-        if (ctx.isRepeater) return;
         const hit = document.elementFromPoint(e.clientX, e.clientY);
         if (!hit || !el.contains(hit)) return;
+        el.style.minWidth = el.offsetWidth + "px";
         el.contentEditable = "true";
         setTimeout(() => el.focus(), 0);
     });
@@ -90,6 +93,7 @@ function ceBindFlatFields(fields, send, syncRelativeFields, fieldHoverApi) {
         const ctx = getFieldContext(el);
         if (!ctx || ceFieldType(el) !== "text") return;
         el.contentEditable = "false";
+        el.style.minWidth = "";
         syncField(el, ctx);
     });
 
@@ -110,8 +114,7 @@ function ceBindFlatFields(fields, send, syncRelativeFields, fieldHoverApi) {
         const ctx = getFieldContext(el);
         if (!ctx || ceFieldType(el) !== "text") return;
         e.preventDefault();
-        const text = e.clipboardData.getData("text/plain");
-        document.execCommand("insertText", false, text);
+        document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
     });
 
     document.addEventListener("click", (e) => {
@@ -120,40 +123,31 @@ function ceBindFlatFields(fields, send, syncRelativeFields, fieldHoverApi) {
         const ctx = getFieldContext(el);
         if (!ctx) return;
         const type = ceFieldType(el);
+        if (type === "text") return;
+
+        e.preventDefault();
+        e.stopPropagation();
+
         const key = el.dataset.ceField;
+        const rp = repeaterPayload(ctx);
 
         if (type === "link") {
-            e.preventDefault();
-            e.stopPropagation();
             const textSource = el.querySelector("*") || el;
             const currentText = textSource.textContent.trim();
             const currentHref = el.dataset.ceHref || el.dataset.ceHrefDefault || "";
             const currentTarget = el.dataset.ceTarget || el.dataset.ceTargetDefault || "";
-            let value;
-            if (ctx.isRepeater) {
-                const item = ctx.item;
-                const itemData = fields[ceRepeaterKey(ctx.repeater)]?.items?.find((i) => i._idx === item?.dataset.ceIdx);
-                value = itemData?.[key]?.value ?? { text: currentText, href: currentHref, target: currentTarget };
-            } else {
-                value = fields[key]?.value ?? { text: currentText, href: currentHref, target: currentTarget };
-            }
-            send("open-link-modal", {
-                key,
-                repeaterKey: ctx.isRepeater ? ceRepeaterKey(ctx.repeater) : null,
-                itemIdx: ctx.isRepeater ? ctx.item?.dataset.ceIdx : null,
-                value,
-                defaultText: el.dataset.ceDefault || currentText,
-            });
+            const itemData = ctx.isRepeater ? fields[ceRepeaterKey(ctx.repeater)]?.items?.find((i) => i._idx === ctx.item?.dataset.ceIdx) : null;
+            const value = itemData?.[key]?.value ?? fields[key]?.value ?? { text: currentText, href: currentHref, target: currentTarget };
+            send("open-link-modal", { key, ...rp, value, defaultText: el.dataset.ceDefault || currentText });
         }
 
         if (type === "image") {
-            e.preventDefault();
-            e.stopPropagation();
-            send("open-media", {
-                key,
-                repeaterKey: ctx.isRepeater ? ceRepeaterKey(ctx.repeater) : null,
-                itemIdx: ctx.isRepeater ? ctx.item?.dataset.ceIdx : null,
-            });
+            send("open-media", { key, ...rp });
+        }
+
+        if (type === "link_file") {
+            const currentText = el.textContent.trim();
+            send("open-media-file", { key, ...rp, currentText, defaultText: el.dataset.ceDefault || currentText });
         }
     });
 }

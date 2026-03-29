@@ -1,18 +1,15 @@
-ce-relative-container,
-ce-repeater,
-ce-relative {
+[data-ce-relative],
+[data-ce-repeater],
+[data-ce-relative-tabs],
+[data-ce-form] {
     display: contents;
 }
 
-ce-relative-template {
-    display: none;
-}
-
-.ce-relative-edit-overlay {
+.ce-edit-overlay {
     position: absolute;
     inset: 0;
     z-index: 9999;
-    display: none;
+    display: flex;
     align-items: center;
     justify-content: center;
     pointer-events: all;
@@ -20,7 +17,7 @@ ce-relative-template {
     border: 1px solid var(--color-accent, #4f46e5);
 }
 
-.ce-relative-edit-btn {
+.ce-edit-btn {
     z-index: 10000;
     display: flex;
     align-items: center;
@@ -37,11 +34,11 @@ ce-relative-template {
     transition: filter 0.15s;
 }
 
-.ce-relative-edit-btn:hover {
+.ce-edit-btn:hover {
     filter: brightness(1.15);
 }
 
-.ce-relative-empty-state {
+.ce-empty-state {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -55,9 +52,10 @@ ce-relative-template {
     transition: opacity 0.15s ease;
     width: 100%;
     box-sizing: border-box;
+    pointer-events: all;
 }
 
-.ce-relative-empty-state:hover {
+.ce-empty-state:hover {
     opacity: 0.8;
 }
 
@@ -110,15 +108,19 @@ a[data-ce-field] {
     position: fixed;
     z-index: 9999;
     display: none;
-    gap: 4px;
     pointer-events: all !important;
+    padding-bottom: 8px;
+}
+
+.ce-item-bar-inner {
+    display: flex;
+    gap: 4px;
     background: rgba(15, 15, 17, .6);
     border: 1px solid var(--color-border, rgb(32 32 32 / 20%));
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
     border-radius: 10rem;
     padding: 4px;
-    overflow: hidden;
 }
 
 .ce-item-bar button,
@@ -219,7 +221,7 @@ a[data-ce-field] {
     transition: filter 0.15s ease;
 }
 
-[data-ce-section]:hover > .ce-section-btn,
+[data-ce-section]:hover>.ce-section-btn,
 .ce-section-btn:hover {
     display: flex;
 }
@@ -229,9 +231,17 @@ a[data-ce-field] {
 }
 
 .ce-section--hidden {
+    position: relative;
+}
+
+.ce-section--hidden:after {
+    content: '';
+    position: absolute;
+    inset: 0;
     opacity: 0.3;
-    outline: 2px dashed #e74c3c;
-    outline-offset: -2px;
+    border: 1px solid #ff0000;
+    background: repeating-linear-gradient(45deg, rgb(255 0 0 / 50%), rgb(255 0 0 / 50%) 10px, rgb(255 0 0) 6px, rgb(255 0 0 / 50%) 12px);
+    z-index: 1;
 }
 
 .swiper-wrapper {
@@ -251,48 +261,20 @@ ce-form {
     position: relative;
 }
 
-.ce-form-overlay {
-    position: absolute;
-    inset: 0;
-    z-index: 9999;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    pointer-events: all;
-    background: repeating-linear-gradient(45deg, rgb(79 70 229 / 40%), rgb(79 70 229 / 40%) 10px, rgb(79 70 229 / 80%) 6px, rgb(79 70 229 / 40%) 12px);
-    border: 1px solid var(--color-accent, #4f46e5);
-}
-
 .ce-form-content {
     pointer-events: none;
 }
 
-.ce-form-empty {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 120px;
-    height: 100%;
-    width: 100%;
-    box-sizing: border-box;
-}
-
-ce-form,
-ce-form *,
-ce-repeater,
-ce-repeater *,
-ce-relative,
-ce-relative *,
+[data-ce-repeater-template],
 [data-ce-field],
 [data-ce-section] {
     pointer-events: all !important;
 }
 
-.ce-relative-edit-overlay {
-    display: none;
+.ce-edit-overlay {
+    opacity: 0;
 }
 
-ce-relative-container:hover + .ce-relative-edit-overlay,
-.ce-relative-edit-overlay:hover {
-    display: flex;
+.ce-edit-overlay:hover {
+    opacity: 1;
 }

@@ -5,8 +5,6 @@ if (!defined('ABSPATH'))
 
 class CE_Preview
 {
-    public function __construct() {}
-
     public function buildFieldsScript(): string
     {
         $post_id = get_the_ID();

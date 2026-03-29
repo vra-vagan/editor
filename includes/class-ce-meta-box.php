@@ -17,7 +17,8 @@ class CE_Meta_Box
 
     private function getTargetPostTypes(): array
     {
-        if ($this->targets) return $this->targets;
+        if ($this->targets)
+            return $this->targets;
         $targets = ['page'];
         foreach (get_option('cifrium_post_types', []) as $cpt) {
             if (!empty($cpt['visual_editor']) && !empty($cpt['enabled'])) {
@@ -62,6 +63,10 @@ class CE_Meta_Box
 
         if (!current_user_can('edit_post', $post_id))
             return;
+
+        if (empty(trim($_POST['post_title'] ?? ''))) {
+            wp_die(__('Ошибка: название записи не может быть пустым.'), '', ['back_link' => true]);
+        }
 
         $fields_raw = $_POST['_ce_fields_input'] ?? null;
         if ($fields_raw === null)

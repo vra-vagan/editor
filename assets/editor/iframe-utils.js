@@ -1,6 +1,7 @@
 const ceFieldType = (el) => {
     if (el.hasAttribute("data-ce-ignore")) return null;
     if (el.tagName === "IMG") return "image";
+    if (el.tagName === "A" && el.dataset.ceFieldType === "link_file") return "link_file";
     if (el.tagName === "A") return "link";
     return "text";
 };
@@ -32,7 +33,7 @@ const ceApplyEntryToEl = (el, entry) => {
 
     if (type === "image") {
         el.src = entry.value || el.dataset.ceDefault || "";
-    } else if (type === "link") {
+    } else if (type === "link" || type === "link_file") {
         const p = ceParseLinkVal(entry.value);
         if (p) {
             const textTarget = el.querySelector("*") || el;
@@ -72,35 +73,51 @@ function ceBindFieldHover() {
         if (focusedField) positionEl(fieldFocus, focusedField);
     });
 
-    const isRelativeField = (el) => el.closest("ce-relative-container") || el.closest("ce-relative-tabs");
-
     document.querySelectorAll("[data-ce-field]").forEach((el) => {
-        if (isRelativeField(el)) return;
         resizeObs.observe(el);
     });
 
     document.addEventListener("mouseover", (e) => {
-        const el = e.target.closest("[data-ce-field]");
-        if (!el || isRelativeField(el)) return;
+        const el = e.target.closest("[data-ce-field]") ?? e.target.closest("[data-ce-repeater-template]");
+        if (!el) return;
         hoveredField = el;
         positionEl(fieldHover, el);
     });
 
     document.addEventListener("mouseout", (e) => {
-        const el = e.target.closest("[data-ce-field]");
-        if (!el || isRelativeField(el)) return;
+        const el = e.target.closest("[data-ce-field]") ?? e.target.closest("[data-ce-repeater-template]");
+        if (!el) return;
         hoveredField = null;
         fieldHover.style.display = "none";
     });
 
     document.addEventListener("mousedown", (e) => {
         const el = e.target.closest("[data-ce-field]");
-        if (!el || isRelativeField(el)) {
+        if (!el) {
             focusedField = null;
             fieldFocus.style.display = "none";
-            return;
         }
+    });
+
+    document.addEventListener("focusin", (e) => {
+        const el = e.target.closest("[data-ce-field]");
+        if (!el) return;
         focusedField = el;
+        positionEl(fieldFocus, el);
+    });
+
+    document.addEventListener("focusout", (e) => {
+        const el = e.target.closest("[data-ce-field]");
+        if (!el) return;
+        if (!el.contains(e.relatedTarget)) {
+            focusedField = null;
+            fieldFocus.style.display = "none";
+        }
+    });
+
+    document.addEventListener("input", (e) => {
+        const el = e.target.closest("[data-ce-field]");
+        if (!el || !focusedField) return;
         positionEl(fieldFocus, el);
     });
 
@@ -154,7 +171,7 @@ function ceBindSections(fields, send) {
             e.stopPropagation();
             send("open-section-modal", {
                 sectionId,
-                current,
+                current: fields[key] ?? current,
             });
         });
     });

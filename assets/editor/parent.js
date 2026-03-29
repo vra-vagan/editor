@@ -49,6 +49,15 @@ function initParentEditor() {
         if (!saveBtn) return;
 
         saveBtn.addEventListener("click", () => {
+            const titleInput = document.getElementById("title") || document.getElementById("post_title");
+            const title = titleInput?.value?.trim() || "";
+            if (!title) {
+                titleInput?.focus();
+                titleInput?.closest(".postbox, #titlediv, .ce-title-wrap")?.classList.add("ce-title-error");
+                alert("Пожалуйста, заполните название записи перед сохранением.");
+                return;
+            }
+
             const iframe = document.getElementById("ce-iframe");
             saveBtn.disabled = true;
             saveBtn.textContent = "Сохранение...";
@@ -113,7 +122,7 @@ function initParentEditor() {
                 iframe.style.transition = newH < curH ? "none" : "height 0.15s ease";
                 iframe.style.height = newH + "px";
                 const wrapper = document.getElementById("ce-canvas-wrapper");
-                if (wrapper) wrapper.style.height = (newH * 0.755) + "px";
+                if (wrapper) wrapper.style.height = newH * 0.755 + "px";
             }
             if (type === "field-change") {
                 fields = payload.fields;
@@ -123,6 +132,7 @@ function initParentEditor() {
                 fields = payload.fields;
             }
             if (type === "open-media") openMediaPicker(payload, iframe);
+            if (type === "open-media-file") openMediaFilePicker(payload, iframe);
             if (type === "open-link-modal") openLinkModal(payload, iframe);
             if (type === "open-relative-modal") openRelativeModal(payload, iframe);
             if (type === "open-section-modal") openSectionModal(payload, iframe);
@@ -330,6 +340,17 @@ function initParentEditor() {
         frame.open();
     };
 
+    const openMediaFilePicker = ({ key, repeaterKey, itemIdx, currentText, defaultText }, iframe) => {
+        const frame = wp.media({ title: "Выберите файл", button: { text: "Выбрать" }, multiple: false });
+        frame.on("select", () => {
+            const attachment = frame.state().get("selection").first().toJSON();
+            const url = attachment.url;
+            iframe.contentWindow.postMessage({ source: "ce-parent", type: "link-file-selected", payload: { key, url, repeaterKey, itemIdx } }, window.location.origin);
+            isDirty = true;
+        });
+        frame.open();
+    };
+
     window.addEventListener("beforeunload", (e) => {
         if (!isDirty) return;
         e.preventDefault();
@@ -362,7 +383,9 @@ function initParentEditor() {
             ov.querySelector("[data-fclose]").onclick = close;
             ov.querySelector("[data-fcancel]").onclick = close;
             ov.querySelector("[data-fsave]").onclick = save;
-            ov.addEventListener("mousedown", (e) => { if (e.target === ov) close(); });
+            ov.addEventListener("mousedown", (e) => {
+                if (e.target === ov) close();
+            });
             document.body.appendChild(ov);
             return ov;
         };
@@ -406,7 +429,7 @@ function initParentEditor() {
             if (!_payload || !_iframe || !_selected) return;
             _iframe.contentWindow.postMessage(
                 { source: "ce-parent", type: "form-updated", payload: { formId: _payload.formId, shortcode: _selected.shortcode, cfFormId: _selected.formId } },
-                window.location.origin
+                window.location.origin,
             );
             isDirty = true;
             close();

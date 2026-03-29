@@ -1,6 +1,6 @@
-const ceRepeaterKey = (container) => "repeater_" + (container.getAttribute("id") || "0");
+const ceRepeaterKey = (container) => "repeater_" + (container.dataset.ceRepeater || "0");
 
-const ceRItems = (container) => [...container.children].filter((c) => !c.classList.contains("ce-item-bar") && !c.classList.contains("ce-drag-placeholder"));
+const ceRItems = (container) => [...container.children].filter((c) => !c.classList.contains("ce-item-bar") && !c.classList.contains("ce-drag-placeholder") && !c.dataset.ceRepeaterTemplate);
 
 const ceSnapshotItem = (item) => {
     const snap = {
@@ -10,12 +10,13 @@ const ceSnapshotItem = (item) => {
     };
     if (snap._cloned) snap._source_idx = parseInt(item.dataset.ceSourceIdx ?? "0");
     item.querySelectorAll("[data-ce-field]").forEach((el) => {
+        if (el.closest("[data-ce-repeater]") !== item.closest("[data-ce-repeater]")) return;
         const type = ceFieldType(el);
         if (!type) return;
         let value;
         if (type === "image") {
             value = el.src || el.dataset.ceDefault || "";
-        } else if (type === "link") {
+        } else if (type === "link" || type === "link_file") {
             const textSource = el.querySelector("*") || el;
             value = { text: textSource.textContent.trim(), href: el.dataset.ceHref || "", target: el.dataset.ceTarget || "" };
         } else {
@@ -23,14 +24,68 @@ const ceSnapshotItem = (item) => {
         }
         snap[el.dataset.ceField] = { value, _deleted: el.dataset.ceDeleted === "1" };
     });
+    item.querySelectorAll("[data-ce-repeater]").forEach((nested) => {
+        snap[ceRepeaterKey(nested)] = { items: ceRItems(nested).map(ceSnapshotItem) };
+    });
     return snap;
 };
 
+function ceApplyRepeaterFromSnap(container, data) {
+    const saved = data?.items;
+    if (!saved?.length) return;
+
+    const tmplEl = container.querySelector(":scope > [data-ce-repeater-template]");
+    if (!tmplEl) return;
+
+    const items = ceRItems(container);
+    const origNodes = items.map((item) => item.cloneNode(true));
+    items.forEach((item) => item.remove());
+
+    saved.forEach((snap) => {
+        const cloned = snap._cloned;
+        const deleted = snap._deleted;
+        if (cloned && deleted) return;
+
+        let node;
+        if (cloned) {
+            const srcIdx = snap._source_idx ?? 0;
+            const proto = origNodes[Math.min(srcIdx, origNodes.length - 1)] ?? origNodes[0];
+            if (!proto) return;
+            node = proto.cloneNode(true);
+            node.dataset.ceIdx = snap._idx;
+            node.dataset.ceItemCloned = "1";
+            node.dataset.ceSourceIdx = srcIdx;
+        } else {
+            const idx = parseInt(snap._idx ?? "0");
+            node = (origNodes[idx] ?? origNodes[0]).cloneNode(true);
+            node.dataset.ceIdx = snap._idx;
+        }
+
+        node.querySelectorAll("[data-ce-field]").forEach((el) => {
+            if (el.closest("[data-ce-repeater]") !== node.closest("[data-ce-repeater]")) return;
+            if (!el.dataset.ceDefault) el.dataset.ceDefault = ceGetRawDefault(el);
+            ceApplyEntryToEl(el, snap[el.dataset.ceField]);
+        });
+
+        if (deleted) {
+            node.dataset.ceItemDeleted = "1";
+            node.style.opacity = "0.38";
+        }
+
+        container.appendChild(node);
+    });
+}
+
 function ceApplyRepeaters(fields) {
-    document.querySelectorAll("ce-repeater").forEach((container) => {
-        if (container.closest("ce-relative")) return;
+    document.querySelectorAll("[data-ce-repeater]").forEach((container) => {
+        if (container.closest("[data-ce-relative]")) return;
+        if (container.closest("[data-ce-repeater-template]")) return;
         const key = ceRepeaterKey(container);
         const saved = fields[key]?.items;
+
+        const tmplEl = container.querySelector(":scope > [data-ce-repeater-template]");
+        if (!tmplEl) return;
+
         const items = ceRItems(container);
 
         if (!saved?.length) {
@@ -64,8 +119,15 @@ function ceApplyRepeaters(fields) {
             }
 
             node.querySelectorAll("[data-ce-field]").forEach((el) => {
+                if (el.closest("[data-ce-repeater]") !== node.closest("[data-ce-repeater]")) return;
                 if (!el.dataset.ceDefault) el.dataset.ceDefault = ceGetRawDefault(el);
                 ceApplyEntryToEl(el, snap[el.dataset.ceField]);
+            });
+
+            node.querySelectorAll("[data-ce-repeater]").forEach((nested) => {
+                const nestedKey = ceRepeaterKey(nested);
+                const nestedData = snap[nestedKey] ?? fields[nestedKey];
+                if (nestedData) ceApplyRepeaterFromSnap(nested, nestedData);
             });
 
             if (deleted) {
@@ -86,123 +148,15 @@ function ceUpdateIndexes(container) {
     });
 }
 
-function ceBindItemFields(item, container, fields, send, syncRepeater) {
-    ceDisableLinks(item);
-    item.querySelectorAll("img").forEach((img) => {
-        img.style.pointerEvents = "all";
-    });
-
-    container._ceSyncRepeater = syncRepeater;
-
-    item.querySelectorAll("[data-ce-field]").forEach((el) => {
-        if (!el.dataset.ceDefault) el.dataset.ceDefault = ceGetRawDefault(el);
-        const type = ceFieldType(el);
-        if (!type) return;
-
-        if (type === "text") {
-            el.contentEditable = "false";
-            el.spellcheck = false;
-
-            el.addEventListener("mousedown", (e) => {
-                e.stopPropagation();
-                el.contentEditable = "true";
-                setTimeout(() => el.focus(), 0);
-            });
-            el.addEventListener("focus", () => {
-                if (!el._ceNaturalMinH) el._ceNaturalMinH = getComputedStyle(el).lineHeight || "1.2em";
-                el.style.minHeight = el._ceNaturalMinH;
-                el.style.width = el.style.width || "100%";
-            });
-            el.addEventListener("blur", () => {
-                el.style.minHeight = "";
-            });
-        }
-
-        if (type === "image") {
-            el.style.cursor = "pointer";
-            el.style.pointerEvents = "all";
-            el.title = "Нажмите, чтобы изменить изображение";
-            el.addEventListener("dblclick", (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (el.dataset.ceDeleted === "1") {
-                    el.src = el.dataset.ceDefault || "";
-                    delete el.dataset.ceDeleted;
-                } else {
-                    el.dataset.ceDeleted = "1";
-                }
-                syncRepeater(container);
-            });
-        }
-    });
-}
-
-function ceAddItemControls(item, container, fields, send, syncRepeater) {
-    const isCloned = item.dataset.ceItemCloned === "1";
+const _ceItemBar = (() => {
     const bar = document.createElement("div");
     bar.className = "ce-item-bar";
+    bar.style.cssText = "display:none;position:fixed;";
     document.body.appendChild(bar);
 
-    let hideTimer = null;
-    let itemFocused = false;
-
-    const positionBar = () => {
-        const r = item.getBoundingClientRect();
-        bar.style.top = r.top - bar.offsetHeight - 8 + "px";
-        bar.style.left = r.left + "px";
-    };
-
-    const showBar = () => {
-        ceRItems(container).forEach((sibling) => {
-            if (sibling === item || sibling._ceFocused) return;
-            if (sibling._ceBar) {
-                clearTimeout(sibling._ceHideTimer);
-                sibling._ceBar.style.display = "none";
-            }
-        });
-        clearTimeout(hideTimer);
-        bar.style.display = "flex";
-        positionBar();
-    };
-    const hideBar = () => {
-        if (itemFocused) return;
-        clearTimeout(hideTimer);
-        hideTimer = setTimeout(() => {
-            bar.style.display = "none";
-        }, 200);
-        item._ceHideTimer = hideTimer;
-    };
-
-    bar._ceItem = item;
-    item._ceBar = bar;
-    item._ceHideTimer = null;
-
-    item.addEventListener("mouseenter", showBar);
-    item.addEventListener("mouseleave", hideBar);
-    bar.addEventListener("mouseenter", showBar);
-    bar.addEventListener("mouseleave", hideBar);
-
-    item.addEventListener("focusin", () => {
-        itemFocused = true;
-        item._ceFocused = true;
-        ceRItems(container).forEach((sibling) => {
-            if (sibling === item) return;
-            if (sibling._ceBar) {
-                clearTimeout(sibling._ceHideTimer);
-                sibling._ceBar.style.display = "none";
-                sibling._ceFocused = false;
-            }
-        });
-        clearTimeout(hideTimer);
-        bar.style.display = "flex";
-        positionBar();
-    });
-    item.addEventListener("focusout", (e) => {
-        if (item.contains(e.relatedTarget)) return;
-        itemFocused = false;
-        item._ceFocused = false;
-        if (!item.matches(":hover")) hideBar();
-    });
+    const inner = document.createElement("div");
+    inner.className = "ce-item-bar-inner";
+    bar.appendChild(inner);
 
     const handle = document.createElement("span");
     handle.className = "ce-drag-handle";
@@ -215,8 +169,75 @@ function ceAddItemControls(item, container, fields, send, syncRepeater) {
     dupBtn.title = "Дублировать";
     dupBtn.className = "ce-item-btn--duplicate";
     dupBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 14 14" fill="none"><rect x="4" y="1" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M1 5v7a1 1 0 001 1h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    const svgDelete = `<svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2 3.5h10M5.5 3.5V2.5a.5.5 0 01.5-.5h2a.5.5 0 01.5.5v1M11.5 3.5l-.6 7.2a1 1 0 01-1 .8H4.1a1 1 0 01-1-.8L2.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    const svgRestore = `<svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2.5 4.5A4.5 4.5 0 1 1 2 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><polyline points="2.5,1.5 2.5,4.5 5.5,4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+    inner.append(handle, dupBtn, delBtn);
+
+    let currentItem = null;
+    let currentContainer = null;
+    let currentSync = null;
+    let focusedItem = null;
+    let isOverBar = false;
+
+    const position = () => {
+        if (!currentItem) return;
+        const r = currentItem.getBoundingClientRect();
+        bar.style.top = r.top - bar.offsetHeight + "px";
+        bar.style.left = r.left + "px";
+    };
+
+    const updateDelBtn = () => {
+        if (!currentItem) return;
+        const isCloned = currentItem.dataset.ceItemCloned === "1";
+        const isDel = currentItem.dataset.ceItemDeleted === "1";
+        delBtn.innerHTML = isDel ? svgRestore : svgDelete;
+        delBtn.title = isCloned ? "Удалить" : isDel ? "Восстановить" : "Удалить";
+        delBtn.classList.toggle("ce-item-delete--restore", !isCloned && isDel);
+        delBtn.classList.toggle("ce-item-btn--delete", !isDel);
+    };
+
+    const show = (item, container, sync) => {
+        if (currentContainer && currentContainer !== container && container.contains(currentContainer)) return;
+        currentItem = item;
+        currentContainer = container;
+        currentSync = sync;
+        updateDelBtn();
+        bar.style.display = "flex";
+        position();
+    };
+
+    const hide = () => {
+        if (focusedItem) return;
+        if (isOverBar) return;
+        bar.style.display = "none";
+        currentItem = null;
+        currentContainer = null;
+        currentSync = null;
+    };
+
+    const setFocused = (item) => {
+        focusedItem = item;
+    };
+
+    bar.addEventListener("mouseenter", () => {
+        isOverBar = true;
+    });
+    bar.addEventListener("mouseleave", () => {
+        isOverBar = false;
+        if (!focusedItem) hide();
+    });
+
     dupBtn.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (!currentItem || !currentContainer || !currentSync) return;
+        const item = currentItem;
+        const container = currentContainer;
+        const sync = currentSync;
+
         const snap = ceSnapshotItem(item);
         const clone = item.cloneNode(true);
         clone.dataset.ceIdx = "clone_" + Date.now() + "_" + Math.floor(Math.random() * 9999);
@@ -230,160 +251,216 @@ function ceAddItemControls(item, container, fields, send, syncRepeater) {
             delete el.dataset.ceDeleted;
         });
         item.after(clone);
-        ceBindItemFields(clone, container, fields, send, syncRepeater);
-        ceAddItemControls(clone, container, fields, send, syncRepeater);
-        syncRepeater(container);
+        sync(container);
     });
-
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    const svgDelete = `<svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2 3.5h10M5.5 3.5V2.5a.5.5 0 01.5-.5h2a.5.5 0 01.5.5v1M11.5 3.5l-.6 7.2a1 1 0 01-1 .8H4.1a1 1 0 01-1-.8L2.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-    const svgRestore = `<svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2.5 4.5A4.5 4.5 0 1 1 2 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><polyline points="2.5,1.5 2.5,4.5 5.5,4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-
-    const refreshDelBtn = () => {
-        const isDel = item.dataset.ceItemDeleted === "1";
-        delBtn.innerHTML = isDel ? svgRestore : svgDelete;
-        delBtn.title = isCloned ? "Удалить" : isDel ? "Восстановить" : "Удалить";
-        delBtn.classList.toggle("ce-item-delete--restore", !isCloned && isDel);
-        delBtn.classList.toggle("ce-item-btn--delete", !isDel);
-        if (isDel) bar.style.display = "flex";
-    };
-    refreshDelBtn();
 
     delBtn.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (!currentItem || !currentContainer || !currentSync) return;
+        const item = currentItem;
+        const container = currentContainer;
+        const sync = currentSync;
+
         const isDel = item.dataset.ceItemDeleted === "1";
         if (isDel) {
             delete item.dataset.ceItemDeleted;
             item.style.opacity = "";
-            refreshDelBtn();
-            syncRepeater(container);
+            updateDelBtn();
+            sync(container);
             return;
         }
         const visible = ceRItems(container).filter((it) => it.dataset.ceItemDeleted !== "1");
         if (visible.length <= 1) {
             item.dataset.ceItemDeleted = "1";
             item.style.opacity = "0.38";
-            refreshDelBtn();
-            syncRepeater(container);
+            updateDelBtn();
+            sync(container);
             return;
         }
-        bar.remove();
+        bar.style.display = "none";
+        currentItem = null;
         item.remove();
-        syncRepeater(container);
+        sync(container);
     });
 
-    bar.append(handle, dupBtn, delBtn);
+    window.addEventListener("scroll", position, true);
+    window.addEventListener("resize", position);
 
-    if (item.dataset.ceItemDeleted === "1") item.style.opacity = "0.38";
-}
+    return {
+        show,
+        hide,
+        setFocused,
+        handle,
+        get currentItem() {
+            return currentItem;
+        },
+        get el() {
+            return bar;
+        },
+    };
+})();
 
-function ceBindRepeater(container, fields, send, syncRepeaterFn) {
-    const syncWithIndex = (c) => {
+let _ceDrag = null;
+
+const _ceDragOverlay = document.createElement("div");
+_ceDragOverlay.className = "ce-drag-placeholder";
+document.body.appendChild(_ceDragOverlay);
+
+const _ceShowDragOverlay = (target) => {
+    if (!target) {
+        _ceDragOverlay.style.display = "none";
+        return;
+    }
+    const r = target.getBoundingClientRect();
+    _ceDragOverlay.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;display:block`;
+};
+
+const ceGetDirectItem = (el, container) => {
+    let node = el;
+    while (node && node !== document.body) {
+        if (node.dataset.ceRepeaterTemplate !== undefined && node.parentElement === container) return node;
+        node = node.parentElement;
+    }
+    return null;
+};
+
+const ceGetDeepestItem = (target) => {
+    let node = target;
+    while (node && node !== document.body) {
+        if (node.dataset.ceRepeaterTemplate !== undefined) {
+            const container = node.parentElement;
+            if (container?.dataset.ceRepeater !== undefined && !container.closest("[data-ce-relative]")) {
+                return { item: node, container };
+            }
+        }
+        node = node.parentElement;
+    }
+    return null;
+};
+
+function ceBindRepeaters(fields, send, syncRepeaterFn) {
+    const makeSyncFn = (container) => (c) => {
         syncRepeaterFn(c);
         ceUpdateIndexes(c);
     };
 
-    ceRItems(container).forEach((item, idx) => {
-        if (!item.dataset.ceItemCloned) item.dataset.ceIdx = String(idx);
-        ceBindItemFields(item, container, fields, send, syncWithIndex);
-        ceAddItemControls(item, container, fields, send, syncWithIndex);
+    document.querySelectorAll("[data-ce-repeater]").forEach((container) => {
+        if (container.closest("[data-ce-relative]")) return;
+        if (container.closest("[data-ce-repeater-template]")) return;
+        container._ceSyncRepeater = makeSyncFn(container);
+        ceRItems(container).forEach((item, idx) => {
+            if (!item.dataset.ceItemCloned) item.dataset.ceIdx = String(idx);
+        });
+        ceUpdateIndexes(container);
     });
 
-    ceUpdateIndexes(container);
+    document.addEventListener("mouseover", (e) => {
+        if (document._ceFocusedRepeaterItem) return;
+        const hit = ceGetDeepestItem(e.target);
+        if (!hit) return;
+        _ceItemBar.show(hit.item, hit.container, makeSyncFn(hit.container));
+    });
 
-    let drag = null;
+    document.addEventListener("mouseout", (e) => {
+        if (document._ceFocusedRepeaterItem) return;
+        const hit = ceGetDeepestItem(e.target);
+        if (!hit) return;
+        if (hit.item.contains(e.relatedTarget)) return;
+        if (_ceItemBar.el.contains(e.relatedTarget) || e.relatedTarget === _ceItemBar.el) return;
+        _ceItemBar.hide();
+    });
 
-    const overlay = document.createElement("div");
-    overlay.className = "ce-drag-placeholder";
-    document.body.appendChild(overlay);
+    document.addEventListener("focusin", (e) => {
+        const hit = ceGetDeepestItem(e.target);
+        if (!hit) return;
+        _ceItemBar.setFocused(hit.item);
+        document._ceFocusedRepeaterItem = hit.item;
+        _ceItemBar.show(hit.item, hit.container, makeSyncFn(hit.container));
+    });
 
-    const showOverlay = (target) => {
-        if (!target) {
-            overlay.style.display = "none";
-            return;
-        }
-        const r = target.getBoundingClientRect();
-        overlay.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;display:block`;
-    };
-
-    const createGhost = (item) => {
-        const r = item.getBoundingClientRect();
-        const g = item.cloneNode(true);
-        g.className += " ce-drag-ghost";
-        g.style.cssText = `position:fixed;width:${r.width}px;height:${r.height}px;left:${r.left}px;top:${r.top}px;margin:0;transition:none`;
-        document.body.appendChild(g);
-        return g;
-    };
-
-    const itemAtPoint = (x, y) => {
-        for (const item of ceRItems(container)) {
-            if (item === drag?.srcItem) continue;
-            const r = item.getBoundingClientRect();
-            if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return item;
-        }
-        return null;
-    };
-
-    const swapInDOM = (a, b) => {
-        const aNext = a.nextSibling;
-        const bNext = b.nextSibling;
-        if (aNext === b) {
-            container.insertBefore(b, a);
-        } else if (bNext === a) {
-            container.insertBefore(a, b);
-        } else {
-            container.insertBefore(a, bNext);
-            container.insertBefore(b, aNext);
-        }
-    };
+    document.addEventListener("focusout", (e) => {
+        const hit = ceGetDeepestItem(e.target);
+        if (!hit) return;
+        if (hit.item.contains(e.relatedTarget)) return;
+        _ceItemBar.setFocused(null);
+        document._ceFocusedRepeaterItem = null;
+        if (!hit.item.matches(":hover")) _ceItemBar.hide();
+    });
 
     document.addEventListener("pointerdown", (e) => {
-        const handle = e.target.closest("[data-ce-drag-handle]");
-        if (!handle) return;
-        const barEl = handle.closest(".ce-item-bar");
-        const srcItem = barEl?._ceItem;
-        if (!srcItem || !ceRItems(container).includes(srcItem)) return;
+        if (!e.target.closest("[data-ce-drag-handle]")) return;
+        const srcItem = _ceItemBar.currentItem;
+        if (!srcItem) return;
+        const container = srcItem.parentElement;
+        if (!container || container.dataset.ceRepeater === undefined) return;
+        if (_ceDrag) return;
+
         e.preventDefault();
         const r = srcItem.getBoundingClientRect();
-        drag = { srcItem, ghost: createGhost(srcItem), offsetX: e.clientX - r.left, offsetY: e.clientY - r.top, overTarget: null };
-        srcItem.style.visibility = "hidden";
-        showOverlay(srcItem);
+
+        const ghost = srcItem.cloneNode(true);
+        ghost.className += " ce-drag-ghost";
+        ghost.style.cssText = `position:fixed;width:${r.width}px;height:${r.height}px;left:${r.left}px;top:${r.top}px;margin:0;transition:none;z-index:9999`;
+        document.body.appendChild(ghost);
+
+        _ceDrag = { srcItem, container, ghost, offsetX: e.clientX - r.left, offsetY: e.clientY - r.top, overTarget: srcItem };
+        srcItem.style.opacity = "0";
+        _ceShowDragOverlay(srcItem);
         document.documentElement.setPointerCapture(e.pointerId);
     });
 
     document.addEventListener("pointermove", (e) => {
-        if (!drag) return;
+        if (!_ceDrag) return;
         e.preventDefault();
-        drag.ghost.style.left = e.clientX - drag.offsetX + "px";
-        drag.ghost.style.top = e.clientY - drag.offsetY + "px";
-        let target = itemAtPoint(e.clientX, e.clientY);
-        if (!target) {
-            const r = drag.srcItem.getBoundingClientRect();
-            if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) target = drag.srcItem;
-        }
-        if (target !== drag.overTarget) {
-            drag.overTarget = target;
-            showOverlay(target === drag.srcItem ? drag.srcItem : target);
+
+        _ceDrag.ghost.style.left = e.clientX - _ceDrag.offsetX + "px";
+        _ceDrag.ghost.style.top = e.clientY - _ceDrag.offsetY + "px";
+
+        _ceDrag.ghost.style.display = "none";
+        const el = document.elementFromPoint(e.clientX, e.clientY);
+        _ceDrag.ghost.style.display = "";
+
+        const resolved = ceGetDirectItem(el, _ceDrag.container);
+        if (resolved !== _ceDrag.overTarget) {
+            _ceDrag.overTarget = resolved;
+            _ceShowDragOverlay(resolved);
         }
     });
 
     document.addEventListener("pointerup", () => {
-        if (!drag) return;
-        drag.ghost.remove();
-        overlay.style.display = "none";
-        drag.srcItem.style.visibility = "";
-        if (drag.overTarget && drag.overTarget !== drag.srcItem) swapInDOM(drag.srcItem, drag.overTarget);
-        syncRepeaterFn(container);
-        ceUpdateIndexes(container);
-        drag = null;
+        if (!_ceDrag) return;
+
+        _ceDrag.ghost.remove();
+        _ceDragOverlay.style.display = "none";
+        _ceDrag.srcItem.style.opacity = "";
+
+        if (_ceDrag.overTarget && _ceDrag.overTarget !== _ceDrag.srcItem) {
+            const a = _ceDrag.srcItem;
+            const b = _ceDrag.overTarget;
+            const c = _ceDrag.container;
+            const aNext = a.nextSibling;
+            const bNext = b.nextSibling;
+            if (aNext === b) {
+                c.insertBefore(b, a);
+            } else if (bNext === a) {
+                c.insertBefore(a, b);
+            } else {
+                c.insertBefore(a, bNext);
+                c.insertBefore(b, aNext);
+            }
+        }
+
+        syncRepeaterFn(_ceDrag.container);
+        ceUpdateIndexes(_ceDrag.container);
+        _ceDrag = null;
     });
 
     document.addEventListener("pointercancel", () => {
-        if (!drag) return;
-        drag.ghost.remove();
-        overlay.style.display = "none";
-        drag.srcItem.style.visibility = "";
-        drag = null;
+        if (!_ceDrag) return;
+        _ceDrag.ghost.remove();
+        _ceDragOverlay.style.display = "none";
+        _ceDrag.srcItem.style.opacity = "";
+        _ceDrag = null;
     });
 }
+
