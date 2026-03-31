@@ -132,8 +132,8 @@ function initParentEditor() {
                 fields = payload.fields;
             }
             if (type === "open-media") openMediaPicker(payload, iframe);
-            if (type === "open-media-file") openMediaFilePicker(payload, iframe);
             if (type === "open-link-modal") openLinkModal(payload, iframe);
+            if (type === "open-link-file-modal") openLinkFileModal(payload, iframe);
             if (type === "open-relative-modal") openRelativeModal(payload, iframe);
             if (type === "open-section-modal") openSectionModal(payload, iframe);
             if (type === "open-form-modal") openFormModal(payload, iframe);
@@ -196,6 +196,102 @@ function initParentEditor() {
             const target = overlay.querySelector("[data-ltarget]").checked ? "_blank" : "";
             _iframe.contentWindow.postMessage(
                 { source: "ce-parent", type: "link-updated", payload: { key: _payload.key, repeaterKey: _payload.repeaterKey, itemIdx: _payload.itemIdx, text, href, target } },
+                window.location.origin,
+            );
+            isDirty = true;
+            close();
+        };
+
+        const close = () => {
+            overlay?.classList.remove("is-open");
+            _payload = null;
+            _iframe = null;
+        };
+
+        return open;
+    })();
+
+    const openLinkFileModal = (() => {
+        let overlay = null;
+        let _payload = null;
+        let _iframe = null;
+
+        const svgClose = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M12 4L4 12M4 4l8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+
+        const build = () => {
+            const ov = document.createElement("div");
+            ov.className = "ce-editor-modal-overlay";
+            ov.innerHTML = `<div class="ce-editor-modal">
+            <div class="ce-editor-modal__header">
+                <span class="ce-editor-modal__title">Редактировать ссылку на файл</span>
+                <button class="ce-editor-modal__close" data-lfclose>${svgClose}</button>
+            </div>
+            <div class="ce-editor-modal__body">
+                <label class="ce-editor-modal__label">Текст ссылки
+                    <input class="ce-editor-modal__input" data-lftext type="text" placeholder="Текст кнопки">
+                </label>
+                <label class="ce-editor-modal__label">Файл
+                    <div style="display:flex; gap:8px; margin-top:6px;">
+                        <input class="ce-editor-modal__input" data-lfurl type="text" placeholder="https:// или выберите файл" readonly style="flex:1; background:var(--color-input,#2a2a2a);">
+                        <button type="button" class="ce-editor-modal__btn ce-editor-modal__btn--secondary" data-lfselect>Выбрать файл</button>
+                    </div>
+                </label>
+            </div>
+            <div class="ce-editor-modal__footer">
+                <button class="ce-editor-modal__btn ce-editor-modal__btn--cancel" data-lfcancel>Отмена</button>
+                <button class="ce-editor-modal__btn ce-editor-modal__btn--save" data-lfsave>Сохранить</button>
+            </div>
+        </div>`;
+
+            ov.querySelector("[data-lfclose]").onclick = close;
+            ov.querySelector("[data-lfcancel]").onclick = close;
+            ov.querySelector("[data-lfsave]").onclick = save;
+            ov.querySelector("[data-lfselect]").onclick = openMedia;
+            ov.addEventListener("mousedown", (e) => {
+                if (e.target === ov) close();
+            });
+            document.body.appendChild(ov);
+            return ov;
+        };
+
+        const openMedia = () => {
+            const frame = wp.media({ title: "Выберите файл", button: { text: "Выбрать" }, multiple: false });
+            frame.on("select", () => {
+                const attachment = frame.state().get("selection").first().toJSON();
+                const url = attachment.url;
+                const urlInput = overlay.querySelector("[data-lfurl]");
+                if (urlInput) urlInput.value = url;
+            });
+            frame.open();
+        };
+
+        const open = (payload, iframe) => {
+            if (!overlay) overlay = build();
+            _payload = payload;
+            _iframe = iframe;
+
+            overlay.querySelector("[data-lftext]").value = payload.currentText || payload.defaultText || "";
+            overlay.querySelector("[data-lfurl]").value = payload.currentHref || "";
+            overlay.classList.add("is-open");
+        };
+
+        const save = () => {
+            if (!_payload || !_iframe) return;
+            const text = overlay.querySelector("[data-lftext]").value.trim();
+            const href = overlay.querySelector("[data-lfurl]").value.trim();
+
+            _iframe.contentWindow.postMessage(
+                {
+                    source: "ce-parent",
+                    type: "link-file-updated",
+                    payload: {
+                        key: _payload.key,
+                        repeaterKey: _payload.repeaterKey,
+                        itemIdx: _payload.itemIdx,
+                        text,
+                        href,
+                    },
+                },
                 window.location.origin,
             );
             isDirty = true;
@@ -335,17 +431,6 @@ function initParentEditor() {
         frame.on("select", () => {
             const url = frame.state().get("selection").first().toJSON().url;
             iframe.contentWindow.postMessage({ source: "ce-parent", type: "media-selected", payload: { key, url, repeaterKey, itemIdx } }, window.location.origin);
-            isDirty = true;
-        });
-        frame.open();
-    };
-
-    const openMediaFilePicker = ({ key, repeaterKey, itemIdx, currentText, defaultText }, iframe) => {
-        const frame = wp.media({ title: "Выберите файл", button: { text: "Выбрать" }, multiple: false });
-        frame.on("select", () => {
-            const attachment = frame.state().get("selection").first().toJSON();
-            const url = attachment.url;
-            iframe.contentWindow.postMessage({ source: "ce-parent", type: "link-file-selected", payload: { key, url, repeaterKey, itemIdx } }, window.location.origin);
             isDirty = true;
         });
         frame.open();

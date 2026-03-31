@@ -35,7 +35,7 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
                     const entry = snap[el.dataset.ceField];
                     if (entry) ceApplyEntryToEl(el, entry);
                 });
-                // применяем вложенные repeater из снапшота item
+
                 node.querySelectorAll("[data-ce-repeater]").forEach((nested) => {
                     const nk = ceRepeaterKey(nested);
                     const nestedData = snap[nk] ?? data[nk];
@@ -81,9 +81,7 @@ function ceBindRelatives(fields, send, ajaxUrl, nonce) {
     const renderContent = (container, ids, prefetchedData = null) => {
         const relId = container.dataset.ceRelative;
 
-        [...container.children]
-            .filter((c) => !c.dataset.ceRelativeTemplate && !c.classList.contains("ce-edit-overlay") && !c.classList.contains("ce-empty-state"))
-            .forEach((c) => c.remove());
+        [...container.children].filter((c) => !c.dataset.ceRelativeTemplate && !c.classList.contains("ce-edit-overlay") && !c.classList.contains("ce-empty-state")).forEach((c) => c.remove());
 
         const proto = relativeProtos.get(relId);
         if (!ids?.length || !proto) return;

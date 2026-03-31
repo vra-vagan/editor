@@ -9,11 +9,21 @@ $_ce_root_fields = null;
 
 function ce_get_fields($post_id)
 {
+    static $cache = [];
+
+    if (isset($cache[$post_id])) {
+        return $cache[$post_id];
+    }
+
     $raw = get_post_meta($post_id, '_ce_fields', true);
-    if (!$raw)
+    if (!$raw) {
+        $cache[$post_id] = [];
         return [];
+    }
+
     $data = json_decode($raw, true);
-    return is_array($data) ? $data : [];
+    $cache[$post_id] = is_array($data) ? $data : [];
+    return $cache[$post_id];
 }
 
 function ce_is_preview(): bool
@@ -25,6 +35,8 @@ function ce_get_value(string $key, string $default = ''): string
 {
     global $post, $_ce_context_fields;
 
+    static $post_cache = [];
+
     if ($_ce_context_fields !== null) {
         $entry = $_ce_context_fields[$key] ?? null;
         if (!$entry || !empty($entry['_deleted']))
@@ -34,12 +46,22 @@ function ce_get_value(string $key, string $default = ''): string
 
     if (!isset($post->ID))
         return $default;
-    $data = ce_get_fields($post->ID);
+
+    $post_id = $post->ID;
+
+    if (!isset($post_cache[$post_id])) {
+        $post_cache[$post_id] = ce_get_fields($post_id);
+    }
+
+    $data = $post_cache[$post_id];
+
     if (!isset($data[$key]))
         return $default;
+
     $entry = $data[$key];
     if (!empty($entry['_deleted']))
         return '';
+
     return $entry['value'] ?? $default;
 }
 
@@ -63,6 +85,39 @@ function ce_build_attrs(array $options, string $key): string
             $attrs .= ' data-ce-default="' . esc_attr($default) . '"';
         if (!empty($options['data-ce-relative-field']))
             $attrs .= ' data-ce-relative-field';
+    }
+    return $attrs;
+}
+
+function ce_section_shown(string $id): bool
+{
+    global $post;
+    if (ce_is_preview()) return true;
+    $post_id = isset($post->ID) ? $post->ID : get_the_ID();
+    $fields = $post_id ? ce_get_fields($post_id) : [];
+    $settings = $fields['section_' . $id] ?? null;
+    return !($settings !== null && !empty($settings['hidden']));
+}
+
+function ce_section(string $id): string
+{
+    global $post;
+    $attrs = 'id="' . esc_attr($id) . '" data-ce-section="' . esc_attr($id) . '"';
+    if (!ce_is_preview()) {
+        $post_id = isset($post->ID) ? $post->ID : get_the_ID();
+        $fields = $post_id ? ce_get_fields($post_id) : [];
+        $settings = $fields['section_' . $id] ?? null;
+        $style = '';
+        if ($settings !== null) {
+            if (!empty($settings['bg']))
+                $style .= 'background:' . $settings['bg'] . ';';
+            if (!empty($settings['animate']))
+                $attrs .= ' data-animate="true"';
+        } else {
+            $attrs .= ' data-animate="true"';
+        }
+        if ($style !== '')
+            $attrs .= ' style="' . esc_attr($style) . '"';
     }
     return $attrs;
 }
@@ -162,8 +217,7 @@ function ce_repeater(string $id, callable $callback): string
 
     global $_ce_root_fields;
     $fields = $_ce_context_fields ?? (isset($post->ID) ? ce_get_fields($post->ID) : []);
-    // если находимся внутри снапшота, ищем данные вначале в текущем снапшоте, затем в корневых данных
-    // если мы внутри снапшота item и repeater не найден в снапшоте — берём из топ-левельных данных
+
     $in_snap = $_ce_context_fields !== null;
     $items = $fields[$key]['items']
         ?? ($in_snap ? ($_ce_root_fields[$key]['items'] ?? []) : []);
@@ -180,29 +234,57 @@ function ce_repeater(string $id, callable $callback): string
 
     $out = '';
     $index = 1;
-    foreach ($items as $snap) {
-        if (!empty($snap['_deleted']))
-            continue;
+    try {
+        foreach ($items as $snap) {
+            if (!empty($snap['_deleted']))
+                continue;
 
-        $_ce_context_fields = $snap;
-        $_ce_repeater_index = $index;
+            $_ce_context_fields = $snap;
+            $_ce_repeater_index = $index;
 
-        ob_start();
-        $callback($snap, $index);
-        $out .= ob_get_clean();
+            ob_start();
+            $callback($snap, $index);
+            $out .= ob_get_clean();
 
-        $index++;
+            $index++;
+        }
+    } finally {
+        $_ce_repeater_index = $parent_index;
+        $_ce_context_fields = $parent_context;
     }
-
-    $_ce_repeater_index = $parent_index;
-    $_ce_context_fields = $parent_context;
 
     return $out;
 }
 
-function ce_relative(string $id, string $post_type, callable $callback): string
+function ce_relative(string $id, $options = [], $callback = null): string
 {
-    global $post, $_ce_context_fields;
+    global $post, $_ce_context_fields, $_ce_root_fields;
+
+    $post_type = '';
+    $tabs = false;
+    $cb = null;
+
+    if (is_array($options)) {
+        if (isset($options['callback']) && is_callable($options['callback'])) {
+            $cb = $options['callback'];
+        } elseif ($callback !== null && is_callable($callback)) {
+            $cb = $callback;
+            $post_type = $options;
+        }
+
+        $post_type = $options['post_type'] ?? $post_type;
+        $tabs = $options['tabs'] ?? false;
+        $cb = $options['callback'] ?? $cb;
+    } elseif (is_string($options) && $callback !== null && is_callable($callback)) {
+        $post_type = $options;
+        $cb = $callback;
+    } elseif (is_callable($options)) {
+        $cb = $options;
+    }
+
+    if (!is_callable($cb)) {
+        return '';
+    }
 
     $key = 'relative_' . $id;
 
@@ -211,86 +293,54 @@ function ce_relative(string $id, string $post_type, callable $callback): string
         $fields = $post_id ? ce_get_fields($post_id) : [];
         $ids = $fields[$key]['ids'] ?? [];
         ob_start();
-        $callback(0, [], 0);
+        $cb(0, [], 0);
         $template = ob_get_clean();
         $hide = empty($ids) ? ' style="display:none"' : '';
-        return '<div data-ce-relative="' . esc_attr($id) . '" data-ce-post-type="' . esc_attr($post_type) . '">'
+        $attr = $tabs ? 'data-ce-relative-tabs' : 'data-ce-relative';
+        return '<div ' . $attr . '="' . esc_attr($id) . '" data-ce-post-type="' . esc_attr($post_type) . '">'
             . '<div data-ce-relative-template' . $hide . '>' . $template . '</div>'
             . '</div>';
     }
 
-    if (!isset($post->ID))
+    if (!isset($post->ID)) {
         return '';
+    }
 
     $fields = ce_get_fields($post->ID);
     $ids = $fields[$key]['ids'] ?? [];
 
-    if (empty($ids))
+    if (empty($ids)) {
         return '';
-
-    $out = '';
-    $index = 0;
-    foreach ($ids as $rel_post_id) {
-        $rel_post_id = intval($rel_post_id);
-        $raw = get_post_meta($rel_post_id, '_ce_fields', true);
-        $all = $raw ? json_decode($raw, true) : [];
-        $data = is_array($all['_relative'] ?? null) ? $all['_relative'] : [];
-
-        // сохраняем все топ-левельные данные записи для доступа внутри вложенных repeater
-        global $_ce_root_fields;
-        $_ce_root_fields = $all;
-
-        $_ce_context_fields = $data;
-
-        ob_start();
-        $callback($rel_post_id, $data, $index);
-        $out .= ob_get_clean();
-
-        $index++;
     }
 
-    $_ce_context_fields = null;
-    $_ce_root_fields = null;
-
-    return $out;
-}
-
-function ce_relative_tabs(string $id, string $post_type, callable $callback): string
-{
-    global $post;
-
-    $key = 'relative_' . $id;
-
-    if (ce_is_preview()) {
-        $post_id = get_the_ID();
-        $fields = $post_id ? ce_get_fields($post_id) : [];
-        $ids = $fields[$key]['ids'] ?? [];
-        ob_start();
-        $callback(0, [], 0);
-        $template = ob_get_clean();
-        $hide = empty($ids) ? ' style="display:none"' : '';
-        return '<div data-ce-relative-tabs="' . esc_attr($id) . '" data-ce-post-type="' . esc_attr($post_type) . '">'
-            . '<div data-ce-relative-template' . $hide . '>' . $template . '</div>'
-            . '</div>';
-    }
-
-    if (!isset($post->ID))
-        return '';
-
-    $fields = ce_get_fields($post->ID);
-    $ids = $fields[$key]['ids'] ?? [];
-
-    if (empty($ids))
-        return '';
-
+    $prev_root = $_ce_root_fields;
+    $prev_context = $_ce_context_fields;
     $out = '';
     $index = 0;
-    foreach ($ids as $rel_post_id) {
-        $rel_post_id = intval($rel_post_id);
-        ob_start();
-        $callback($rel_post_id, [], $index);
-        $out .= ob_get_clean();
-        $index++;
+
+    try {
+        foreach ($ids as $rel_post_id) {
+            $rel_post_id = intval($rel_post_id);
+
+            if (!$tabs) {
+                $raw = get_post_meta($rel_post_id, '_ce_fields', true);
+                $all = $raw ? json_decode($raw, true) : [];
+                $data = is_array($all['_relative'] ?? null) ? $all['_relative'] : [];
+                $_ce_root_fields = $all;
+                $_ce_context_fields = $data;
+            } else {
+                $_ce_context_fields = null;
+            }
+
+            ob_start();
+            $cb($rel_post_id, $tabs ? [] : ($data ?? []), $index);
+            $out .= ob_get_clean();
+
+            $index++;
+        }
+    } finally {
+        $_ce_root_fields = $prev_root;
+        $_ce_context_fields = $prev_context;
     }
 
     return $out;
@@ -355,4 +405,3 @@ function get_ce_field($key, $default = '')
 {
     return ce_get_value($key, $default);
 }
-

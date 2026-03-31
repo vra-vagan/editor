@@ -147,7 +147,14 @@ function ceBindFlatFields(fields, send, syncRelativeFields, fieldHoverApi) {
 
         if (type === "link_file") {
             const currentText = el.textContent.trim();
-            send("open-media-file", { key, ...rp, currentText, defaultText: el.dataset.ceDefault || currentText });
+            const currentHref = el.dataset.ceHref || "";
+            send("open-link-file-modal", {
+                key,
+                ...rp,
+                currentText,
+                currentHref,
+                defaultText: el.dataset.ceDefault || currentText,
+            });
         }
     });
 }
