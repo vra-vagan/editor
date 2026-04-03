@@ -19,12 +19,14 @@ class CE_Meta_Box
     {
         if ($this->targets)
             return $this->targets;
+
         $targets = ['page'];
         foreach (get_option('cifrium_post_types', []) as $cpt) {
             if (!empty($cpt['visual_editor']) && !empty($cpt['enabled'])) {
                 $targets[] = sanitize_key($cpt['slug']);
             }
         }
+
         $this->targets = $targets;
         return $this->targets;
     }
@@ -98,10 +100,22 @@ class CE_Meta_Box
         );
     }
 
+    public static function checkVisualEditor($post, ?string $tpl_slug = null): bool
+    {
+        if ($post->post_type === 'page') {
+            $template = $tpl_slug ?? get_page_template_slug($post->ID);
+            return !empty($template) && $template !== 'default';
+        }
+        foreach (get_option('cifrium_post_types', []) as $cpt) {
+            if (sanitize_key($cpt['slug']) === $post->post_type) {
+                return !empty($cpt['visual_editor']);
+            }
+        }
+        return false;
+    }
+
     public function render($post)
     {
-        $is_page = $post->post_type === 'page';
-        $template = $is_page ? get_page_template_slug($post->ID) : null;
         $fields_raw = get_post_meta($post->ID, '_ce_fields', true);
 
         $fields_decoded = $fields_raw ? json_decode($fields_raw, true) : [];
@@ -109,7 +123,7 @@ class CE_Meta_Box
             ? wp_json_encode((object) $fields_decoded, JSON_UNESCAPED_UNICODE)
             : '{}';
         $nonce = wp_create_nonce('ce_nonce');
-        $has_template = $is_page ? ($template ? '1' : '0') : '1';
+        $has_visual_editor = self::checkVisualEditor($post);
         $preview_nonce = wp_create_nonce('ce_preview_' . $post->ID);
 
         wp_nonce_field('ce_save_post_fields', '_ce_nonce');
@@ -120,21 +134,14 @@ class CE_Meta_Box
             data-nonce="' . esc_attr($nonce) . '"
             data-ajax-url="' . esc_attr(admin_url('admin-ajax.php')) . '"
             data-fields=\'' . esc_attr($fields_json) . '\'
-            data-has-template="' . esc_attr($has_template) . '"
+            data-has-template="' . esc_attr($has_visual_editor ? '1' : '0') . '"
             data-preview-nonce="' . esc_attr($preview_nonce) . '"
         >';
 
-        if ($is_page && !$template) {
-            echo '<p id="ce-no-template" style="padding:16px;color:#888;">Выберите шаблон страницы, чтобы активировать редактор.</p>';
-        } else {
-            echo '<div id="ce-toolbar">
-                <span id="ce-status"></span>
-            </div>
-            <div id="ce-canvas-wrapper">
-                <div id="ce-loading">Загрузка шаблона...</div>
-                <iframe id="ce-iframe" frameborder="0" scrolling="no"></iframe>
-            </div>';
-        }
+        echo '<div id="ce-canvas-wrapper">
+            <div id="ce-loading">Загрузка шаблона...</div>
+            <iframe id="ce-iframe" frameborder="0" scrolling="no"></iframe>
+        </div>';
 
         echo '</div>';
     }

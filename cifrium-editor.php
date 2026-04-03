@@ -44,3 +44,5 @@ global $ce_preview_instance;
 $ce_preview_instance = new CE_Preview();
 
 new CE_Rest();
+
+

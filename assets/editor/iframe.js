@@ -9,46 +9,7 @@ function initIframeEditor() {
     const syncRelativeFields = () => {
         if (_isSyncing) return;
         _isSyncing = true;
-
         try {
-            const relative = {};
-            document.querySelectorAll("[data-ce-field][data-ce-relative-field]").forEach((el) => {
-                if (el.closest("[data-ce-repeater]")) return;
-                const key = el.dataset.ceField;
-                const type = ceFieldType(el);
-                if (!type || !key) return;
-                if (type === "image") {
-                    relative[key] = { value: el.src || el.dataset.ceDefault || "" };
-                } else if (type === "link" || type === "link_file") {
-                    relative[key] = { value: { text: el.textContent.trim(), href: el.dataset.ceHref || "", target: el.dataset.ceTarget || "" } };
-                } else {
-                    relative[key] = { value: el.textContent.trim() || el.dataset.ceDefault || "" };
-                }
-            });
-
-            document.querySelectorAll("[data-ce-repeater]").forEach((container) => {
-                if (container.closest("[data-ce-relative]")) return;
-                if (container.closest("[data-ce-repeater-template]")) return;
-                const hasRelative = container.querySelector("[data-ce-relative-field]");
-                if (!hasRelative) return;
-                const key = ceRepeaterKey(container);
-                if (!fields[key]) return;
-
-                const items = (fields[key].items || []).map((snap) => {
-                    const updated = { ...snap };
-                    const tmpl = container.querySelector(":scope > [data-ce-repeater-template]");
-                    if (tmpl) {
-                        tmpl.querySelectorAll("[data-ce-repeater]").forEach((nested) => {
-                            const nk = ceRepeaterKey(nested);
-                            if (fields[nk]) updated[nk] = fields[nk];
-                        });
-                    }
-                    return updated;
-                });
-                relative[key] = { ...fields[key], items };
-            });
-
-            if (Object.keys(relative).length > 0) fields._relative = relative;
             send("field-change", { fields });
         } finally {
             _isSyncing = false;
@@ -87,6 +48,67 @@ function initIframeEditor() {
         ceApplyRepeaters(fields);
     };
 
+    const snapshotAllFields = () => {
+        const snapshot = {};
+
+        document.querySelectorAll("[data-ce-field]").forEach((el) => {
+            if (el.closest("[data-ce-repeater]")) return;
+            if (el.closest("[data-ce-relative]")) return;
+            const key = el.dataset.ceField;
+            if (!key) return;
+            const type = ceFieldType(el);
+            if (!type) return;
+            let value;
+            if (type === "image") {
+                value = el.src || el.dataset.ceDefault || "";
+            } else if (type === "link" || type === "link_file") {
+                const textSource = el.querySelector("*") || el;
+                value = { text: textSource.textContent.trim(), href: el.dataset.ceHref || "", target: el.dataset.ceTarget || "" };
+            } else {
+                value = el.textContent.trim() || el.dataset.ceDefault || "";
+            }
+            snapshot[key] = { value, _deleted: el.dataset.ceDeleted === "1" };
+        });
+
+        document.querySelectorAll("[data-ce-repeater]").forEach((container) => {
+            if (container.closest("[data-ce-relative]")) return;
+            snapshot[ceRepeaterKey(container)] = { items: ceRItems(container).map(ceSnapshotItem) };
+        });
+
+        document.querySelectorAll("[data-ce-relative]").forEach((container) => {
+            const relId = container.dataset.ceRelative;
+            const items = [];
+            container.querySelectorAll("[data-ce-rel-id]").forEach((node) => {
+                const id = parseInt(node.dataset.ceRelId);
+                if (!isNaN(id)) items.push(id);
+            });
+            if (!snapshot._relative) snapshot._relative = {};
+            snapshot._relative[relId] = { ids: items };
+        });
+
+        document.querySelectorAll("[data-ce-form]").forEach((el) => {
+            const formId = el.dataset.ceForm;
+            const key = "form_" + formId;
+            const shortcode = el._ceShortcode || "";
+            const form_id = el._ceFormId || 0;
+            if (shortcode && form_id) {
+                snapshot[key] = { shortcode, form_id };
+            }
+        });
+
+        document.querySelectorAll("[data-ce-section]").forEach((el) => {
+            const sectionId = el.dataset.ceSection;
+            const key = "section_" + sectionId;
+            snapshot[key] = {
+                hidden: el.classList.contains("ce-section--hidden"),
+                animate: el.dataset.animate === "true",
+                bg: el.style.background || "",
+            };
+        });
+
+        return snapshot;
+    };
+
     window.addEventListener("message", (e) => {
         if (!e.data || e.data.source !== "ce-parent") return;
         const { type, payload } = e.data;
@@ -102,9 +124,10 @@ function initIframeEditor() {
             ceBindForms(fields, send, payload.ajaxUrl, payload.nonce);
             ceBindSections(fields, send);
             const sendResize = () => {
-                document.documentElement.style.height = "auto";
-                document.body.style.height = "auto";
-                send("resize", { height: document.body.scrollHeight });
+                const h = document.documentElement.scrollHeight;
+                if (sendResize._last === h) return;
+                sendResize._last = h;
+                send("resize", { height: h });
             };
             let resizeTimer = null;
             const debouncedResize = () => {
@@ -112,7 +135,7 @@ function initIframeEditor() {
                 resizeTimer = setTimeout(sendResize, 50);
             };
             sendResize();
-            new ResizeObserver(debouncedResize).observe(document.body);
+            new ResizeObserver(debouncedResize).observe(document.documentElement);
             return;
         }
 
@@ -138,11 +161,9 @@ function initIframeEditor() {
         }
 
         if (type === "request-sync") {
-            document.querySelectorAll("[data-ce-repeater]").forEach((container) => {
-                if (container.closest("[data-ce-relative]")) return;
-                fields[ceRepeaterKey(container)] = { items: ceRItems(container).map(ceSnapshotItem) };
-            });
-            syncRelativeFields();
+            const fullSnapshot = snapshotAllFields();
+            fields = fullSnapshot;
+            send("field-change", { fields });
             send("fields-synced", { fields });
             return;
         }
@@ -212,7 +233,11 @@ function initIframeEditor() {
         if (type === "form-updated") {
             const { formId, shortcode, cfFormId } = payload;
             const el = document.querySelector(`[data-ce-form="${formId}"]`);
-            if (el) el._ceRenderForm?.(shortcode, cfFormId);
+            if (el) {
+                el._ceRenderForm?.(shortcode, cfFormId);
+                el._ceShortcode = shortcode;
+                el._ceFormId = cfFormId;
+            }
             fields["form_" + formId] = { shortcode, form_id: cfFormId };
             send("field-change", { fields });
             return;

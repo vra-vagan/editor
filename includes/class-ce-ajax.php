@@ -153,35 +153,31 @@ class CE_Ajax
         $wp_the_query = $wp_query;
         $wp_query->the_post();
 
-        if (!$tpl_slug || $tpl_slug === 'default') {
-            $candidates = [
-                'single-' . $post->post_type . '.php',
-                'single.php',
-                'index.php',
-            ];
-            $tpl_slug = null;
-            foreach ($candidates as $candidate) {
-                $path = get_theme_file_path($candidate);
-                if ($path && file_exists($path)) {
-                    $tpl_slug = $candidate;
-                    break;
+        $has_visual_editor = CE_Meta_Box::checkVisualEditor($post, $tpl_slug);
+
+        $template_path = null;
+        if ($has_visual_editor) {
+            if (!$tpl_slug || $tpl_slug === 'default') {
+                $candidates = [
+                    'single-' . $post->post_type . '.php',
+                    'single.php',
+                    'index.php',
+                ];
+                foreach ($candidates as $candidate) {
+                    $path = get_theme_file_path($candidate);
+                    if ($path && file_exists($path)) {
+                        $tpl_slug = $candidate;
+                        break;
+                    }
                 }
             }
+            $template_path = $tpl_slug ? get_theme_file_path($tpl_slug) : null;
+            if ($template_path && !file_exists($template_path))
+                $template_path = null;
         }
-
-        if (!$tpl_slug)
-            wp_die('Template not found', 400);
-
-        $template_path = get_theme_file_path($tpl_slug);
-        if (!$template_path || !file_exists($template_path))
-            wp_die('Template file not found: ' . esc_html($tpl_slug), 404);
 
         if (!defined('CE_EDITOR_PREVIEW'))
             define('CE_EDITOR_PREVIEW', true);
-
-        global $ce_preview_instance;
-        $fields_script = $ce_preview_instance->buildFieldsScript();
-        $editor_assets = $ce_preview_instance->buildEditorAssets();
 
         do_action('wp_enqueue_scripts');
 
@@ -189,20 +185,20 @@ class CE_Ajax
         if ($wp_scripts instanceof WP_Scripts)
             $wp_scripts->queue = [];
 
+        global $ce_preview_instance;
+        $fields_script = $ce_preview_instance->buildFieldsScript();
+        $editor_assets = $ce_preview_instance->buildEditorAssets();
+
         header('Content-Type: text/html; charset=UTF-8');
-        echo '<!DOCTYPE html>';
-        echo '<html ' . get_language_attributes() . '>';
-        echo '<head>';
-        echo '<meta charset="UTF-8">';
-        echo '<meta name="viewport" content="width=device-width, initial-scale=1">';
-        wp_print_styles();
+        if ($template_path) {
+            load_template($template_path, false);
+        } else {
+            load_template(get_theme_file_path('header.php'), false);
+            load_template(get_theme_file_path('footer.php'), false);
+        }
         echo '<link rel="stylesheet" href="' . esc_url(CE_URL . 'assets/editor-iframe.css?v=' . CE_VERSION) . '">';
-        echo '</head>';
-        echo '<body>';
-        load_template($template_path, false);
         echo $fields_script . "\n";
         echo $editor_assets . "\n";
-        echo '</body></html>';
         exit;
     }
 }

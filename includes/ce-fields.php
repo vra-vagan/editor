@@ -26,16 +26,32 @@ function ce_get_fields($post_id)
     return $cache[$post_id];
 }
 
+/**
+ * Проверяет, открыт ли шаблон в визуальном редакторе.
+ *
+ * Используется в шаблонах, чтобы скрыть или показать элементы,
+ * которые не должны подключаться внутри редактора
+ * (wp_head, wp_footer, preloader, глобальные скрипты и тд.)
+ *
+ * @return bool
+ */
 function ce_is_preview(): bool
 {
     return defined('CE_EDITOR_PREVIEW') && CE_EDITOR_PREVIEW;
 }
-
-function ce_get_value(string $key, string $default = ''): string
+/**
+ * Возвращает значение поля по ключу.
+ * Учитывает текущий контекст (repeater / relative) и флаг удаления.
+ *
+ * @param string $key Ключ поля.
+ * @param string $default Значение по умолчанию.
+ * @param int|null $post_id ID поста. Если не указан — используется текущий.
+ *
+ * @return string Значение поля или $default.
+ */
+function ce_get_value(string $key, string $default = '', ?int $post_id = null): string
 {
     global $post, $_ce_context_fields;
-
-    static $post_cache = [];
 
     if ($_ce_context_fields !== null) {
         $entry = $_ce_context_fields[$key] ?? null;
@@ -44,16 +60,11 @@ function ce_get_value(string $key, string $default = ''): string
         return $entry['value'] ?? $default;
     }
 
-    if (!isset($post->ID))
+    $post_id = $post_id ?? ($post->ID ?? 0);
+    if (!$post_id)
         return $default;
 
-    $post_id = $post->ID;
-
-    if (!isset($post_cache[$post_id])) {
-        $post_cache[$post_id] = ce_get_fields($post_id);
-    }
-
-    $data = $post_cache[$post_id];
+    $data = ce_get_fields($post_id);
 
     if (!isset($data[$key]))
         return $default;
@@ -83,22 +94,36 @@ function ce_build_attrs(array $options, string $key): string
         $default = $options['default'] ?? $options['default_text'] ?? '';
         if ($default !== '')
             $attrs .= ' data-ce-default="' . esc_attr($default) . '"';
-        if (!empty($options['data-ce-relative-field']))
-            $attrs .= ' data-ce-relative-field';
     }
     return $attrs;
 }
 
+/**
+ * Проверяет, не скрыта ли секция в настройках редактора.
+ *
+ * @param string $id ID секции.
+ *
+ * @return bool True, если секцию нужно показывать.
+ */
 function ce_section_shown(string $id): bool
 {
     global $post;
-    if (ce_is_preview()) return true;
+    if (ce_is_preview())
+        return true;
     $post_id = isset($post->ID) ? $post->ID : get_the_ID();
     $fields = $post_id ? ce_get_fields($post_id) : [];
     $settings = $fields['section_' . $id] ?? null;
     return !($settings !== null && !empty($settings['hidden']));
 }
 
+/**
+ * Возвращает HTML-атрибуты для секции с учётом настроек:
+ * фон, анимация, режим превью.
+ *
+ * @param string $id ID секции.
+ *
+ * @return string Строка атрибутов для контейнера секции.
+ */
 function ce_section(string $id): string
 {
     global $post;
@@ -122,36 +147,52 @@ function ce_section(string $id): string
     return $attrs;
 }
 
-function ce_text(string $key, array $options = []): string
+/**
+ * Выводит текстовое поле в указанном HTML-теге.
+ *
+ * @param string $key Ключ поля.
+ * @param array $options Опции вывода:
+ * - 'default' => string Значение по умолчанию
+ * - 'tag' => string HTML тег (по умолчанию 'p')
+ * - 'class' => string CSS класс
+ * - 'id' => string ID атрибут
+ * - 'style' => string Инлайн стили
+ * @param int|null $post_id ID поста.
+ *
+ * @return string Готовый HTML-тег с текстом.
+ */
+function ce_text(string $key, array $options = [], ?int $post_id = null): string
 {
-    $value = ce_get_value($key, $options['default'] ?? '');
+    $value = ce_get_value($key, $options['default'] ?? '', $post_id);
     $tag = $options['tag'] ?? 'p';
     $attrs = ce_build_attrs($options, $key);
     return '<' . $tag . $attrs . '>' . esc_html($value) . '</' . $tag . '>';
 }
 
-function ce_image(string $key, array $options = []): string
+/**
+ * Выводит изображение.
+ *
+ * @param string $key Ключ поля.
+ * @param array $options Опции вывода:
+ * - 'default' => string URL изображения по умолчанию
+ * - 'alt_key' => string Ключ поля для alt
+ * - 'alt_default' => string Alt по умолчанию
+ * - 'class' => string CSS класс
+ * - 'id' => string ID атрибут
+ * - 'style' => string Инлайн стили
+ * - 'width' => string|int Атрибут width
+ * - 'height' => string|int Атрибут height
+ * @param int|null $post_id  ID поста.
+ *
+ * @return string HTML <img>.
+ */
+function ce_image(string $key, array $options = [], ?int $post_id = null): string
 {
-    if (!empty($options['noneditable'])) {
-        $src = esc_url(ce_get_value($key, '') ?: ($options['default'] ?? ''));
-        $alt = esc_attr($options['alt_default'] ?? '');
-        $extra = '';
-        if (!empty($options['class']))
-            $extra .= ' class="' . esc_attr($options['class']) . '"';
-        if (!empty($options['width']))
-            $extra .= ' width="' . esc_attr($options['width']) . '"';
-        if (!empty($options['height']))
-            $extra .= ' height="' . esc_attr($options['height']) . '"';
-        if (!empty($options['style']))
-            $extra .= ' style="' . esc_attr($options['style']) . '"';
-        return '<img src="' . $src . '" alt="' . $alt . '"' . $extra . '>';
-    }
-
-    $src = esc_url(ce_get_value($key, '') ?: ($options['default'] ?? ''));
+    $src = esc_url(ce_get_value($key, '', $post_id) ?: ($options['default'] ?? ''));
 
     $alt = '';
     if (!empty($options['alt_key'])) {
-        $alt = esc_attr(ce_get_value($options['alt_key'], $options['alt_default'] ?? ''));
+        $alt = esc_attr(ce_get_value($options['alt_key'], $options['alt_default'] ?? '', $post_id));
     } elseif (!empty($options['alt_default'])) {
         $alt = esc_attr($options['alt_default']);
     }
@@ -160,19 +201,39 @@ function ce_image(string $key, array $options = []): string
     return '<img src="' . $src . '" alt="' . $alt . '"' . $attrs . '>';
 }
 
-function ce_link(string $key, array $options = [], ?callable $callback = null): string
+/**
+ * Выводит ссылку.
+ * Позволяет рендерить произвольный HTML внутри ссылки через callback.
+ *
+ * @param string $key Ключ поля.
+ * @param array $options Опции вывода:
+ * - 'default_text' => string Текст ссылки по умолчанию
+ * - 'default_href' => string URL по умолчанию
+ * - 'default_target' => string Target по умолчанию
+ * - 'hash_to_root' => bool Добавлять home_url к якорю (#section)
+ * - 'class' => string CSS класс
+ * - 'id' => string ID атрибут
+ * - 'style' => string Инлайн стили
+ * @param callable|null $callback  Функция генерации внутреннего HTML.
+ * @param int|null $post_id ID поста.
+ *
+ * @return string HTML <a>.
+ */
+function ce_link(string $key, array $options = [], ?callable $callback = null, ?int $post_id = null): string
 {
     global $_ce_context_fields, $post;
 
     $default_text = $options['default_text'] ?? '';
     $default_href = $options['default_href'] ?? '#';
     $default_target = $options['default_target'] ?? '';
+    $hash_to_root = $options['hash_to_root'] ?? false;
 
     $text = $default_text;
     $href = $default_href;
     $target = $default_target;
 
-    $fields = $_ce_context_fields ?? (isset($post->ID) ? ce_get_fields($post->ID) : []);
+    $resolved_post_id = $post_id ?? ($post->ID ?? 0);
+    $fields = $_ce_context_fields ?? ($resolved_post_id ? ce_get_fields($resolved_post_id) : []);
     $entry = $fields[$key] ?? null;
     if ($entry && empty($entry['_deleted'])) {
         $val = $entry['value'] ?? null;
@@ -182,6 +243,10 @@ function ce_link(string $key, array $options = [], ?callable $callback = null): 
             $href = $parsed['href'] ?? $default_href;
             $target = $parsed['target'] ?? $default_target;
         }
+    }
+
+    if ($hash_to_root && str_starts_with($href, '#')) {
+        $href = rtrim(home_url('/'), '/') . '/' . $href;
     }
 
     $attrs = ce_build_attrs($options, $key);
@@ -200,7 +265,18 @@ function ce_link(string $key, array $options = [], ?callable $callback = null): 
     return '<a' . $attrs . '>' . $inner . '</a>';
 }
 
-function ce_repeater(string $id, callable $callback): string
+/**
+ * Обрабатывает repeater и вызывает callback для каждого элемента.
+ * Внутри callback доступен контекст текущего элемента.
+ *
+ * @param string $id ID репитера.
+ * @param callable $callback Функция отрисовки:
+ * fn(array $item, int $index): void
+ * @param int|null $post_id ID поста.
+ *
+ * @return string Сгенерированный HTML всех элементов.
+ */
+function ce_repeater(string $id, callable $callback, ?int $post_id = null): string
 {
     global $post, $_ce_context_fields;
 
@@ -216,7 +292,8 @@ function ce_repeater(string $id, callable $callback): string
     }
 
     global $_ce_root_fields;
-    $fields = $_ce_context_fields ?? (isset($post->ID) ? ce_get_fields($post->ID) : []);
+    $resolved_post_id = $post_id ?? ($post->ID ?? 0);
+    $fields = $_ce_context_fields ?? ($resolved_post_id ? ce_get_fields($resolved_post_id) : []);
 
     $in_snap = $_ce_context_fields !== null;
     $items = $fields[$key]['items']
@@ -256,6 +333,21 @@ function ce_repeater(string $id, callable $callback): string
     return $out;
 }
 
+/**
+ * Обрабатывает связанные записи и вызывает callback для каждой.
+ *
+ * @param string $id ID блока.
+ * @param array|string|callable $options Опции:
+ * - 'post_type' => string Тип записей
+ * - 'tabs' => bool Режим вкладок (без контекста редактора)
+ * - 'callback' => callable Функция отрисовки
+ * @param callable|null $callback Альтернативный способ передать callback.
+ *
+ * Callback сигнатура:
+ * fn(int $post_id, array $data, int $index): void
+ *
+ * @return string Сгенерированный HTML.
+ */
 function ce_relative(string $id, $options = [], $callback = null): string
 {
     global $post, $_ce_context_fields, $_ce_root_fields;
@@ -346,6 +438,13 @@ function ce_relative(string $id, $options = [], $callback = null): string
     return $out;
 }
 
+/**
+ * Выводит форму Contact Form 7 по сохранённому shortcode.
+ *
+ * @param string $key Ключ формы.
+ *
+ * @return string HTML формы или пустая строка.
+ */
 function ce_form(string $key): string
 {
     global $post;
@@ -372,16 +471,33 @@ function ce_form(string $key): string
     return do_shortcode($shortcode);
 }
 
-function ce_link_file(string $key, array $options = []): string
+/**
+ * Выводит ссылку на файл.
+ *
+ * @param string $key Ключ поля.
+ * @param array $options Опции вывода:
+ * - 'default_text' => string Текст ссылки по умолчанию
+ * - 'default_href' => string URL по умолчанию
+ * - 'hash_to_root' => bool Добавлять home_url к якорю
+ * - 'class' => string CSS класс
+ * - 'id' => string ID атрибут
+ * - 'style' => string Инлайн стили
+ * @param int|null $post_id ID поста.
+ *
+ * @return string HTML <a> с target="_blank".
+ */
+function ce_link_file(string $key, array $options = [], ?int $post_id = null): string
 {
     $default_text = $options['default_text'] ?? '';
     $default_href = $options['default_href'] ?? '#';
+    $hash_to_root = $options['hash_to_root'] ?? false;
 
     $href = $default_href;
     $text = $default_text;
 
     global $_ce_context_fields, $post;
-    $fields = $_ce_context_fields ?? (isset($post->ID) ? ce_get_fields($post->ID) : []);
+    $resolved_post_id = $post_id ?? ($post->ID ?? 0);
+    $fields = $_ce_context_fields ?? ($resolved_post_id ? ce_get_fields($resolved_post_id) : []);
     $entry = $fields[$key] ?? ($fields['_relative'][$key] ?? null);
     if ($entry && empty($entry['_deleted'])) {
         $val = $entry['value'] ?? null;
@@ -390,6 +506,10 @@ function ce_link_file(string $key, array $options = []): string
             $text = $parsed['text'] ?? $default_text;
             $href = $parsed['href'] ?? $default_href;
         }
+    }
+
+    if ($hash_to_root && str_starts_with($href, '#')) {
+        $href = rtrim(home_url('/'), '/') . '/' . $href;
     }
 
     $attrs = ce_build_attrs($options, $key);

@@ -19,29 +19,21 @@ function initParentEditor() {
         const select = document.getElementById("page_template");
         if (!select) return;
         select.addEventListener("change", () => {
-            const tpl = select.value;
-            if (!tpl || tpl === "default") renderNoTemplate();
-            else renderEditor(tpl);
+            renderEditor(select.value);
         });
     };
 
-    const renderNoTemplate = () => {
-        root.dataset.hasTemplate = "0";
-        root.innerHTML = '<p style="padding:16px;color:#888;">Выберите шаблон страницы, чтобы активировать редактор.</p>';
-    };
-
     const renderEditor = (tpl) => {
-        root.dataset.hasTemplate = "1";
-        root.innerHTML = `<div id="ce-toolbar">
-                <span id="ce-status"></span>
-            </div>
-            <div id="ce-canvas-wrapper">
-                <div id="ce-loading">Загрузка шаблона...</div>
-                <iframe id="ce-iframe" frameborder="0" scrolling="no"></iframe>
-            </div>`;
-        isDirty = false;
-        bindEditorUI();
-        loadTemplate(tpl);
+        const hasTemplate = tpl && tpl !== 'default';
+        root.dataset.hasTemplate = hasTemplate ? "1" : "0";
+        const loading = document.getElementById("ce-loading");
+        if (loading) loading.style.display = "block";
+        const iframe = document.getElementById("ce-iframe");
+        if (iframe) {
+            iframe.style.display = "none";
+            iframe.style.height = "";
+        }
+        loadTemplate(hasTemplate ? tpl : null);
     };
 
     const bindSaveButton = () => {
@@ -121,8 +113,6 @@ function initParentEditor() {
                 const curH = parseFloat(iframe.style.height) || 0;
                 iframe.style.transition = newH < curH ? "none" : "height 0.15s ease";
                 iframe.style.height = newH + "px";
-                const wrapper = document.getElementById("ce-canvas-wrapper");
-                if (wrapper) wrapper.style.height = newH * 0.755 + "px";
             }
             if (type === "field-change") {
                 fields = payload.fields;
@@ -553,11 +543,9 @@ function initParentEditor() {
 
     bindSaveButton();
 
-    if (root.dataset.hasTemplate === "1") {
-        bindEditorUI();
-        const initialTpl = document.getElementById("page_template")?.value || null;
-        loadTemplate(initialTpl);
-    }
+    bindEditorUI();
+    const initialTpl = document.getElementById("page_template")?.value || null;
+    loadTemplate(initialTpl && initialTpl !== 'default' ? initialTpl : null);
 
     watchTemplateSelect();
 
